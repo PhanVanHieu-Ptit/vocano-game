@@ -11,3 +11,9 @@
 .touch-controls .touch-small{font-size:7px;width:40px;height:40px;letter-spacing:.5px}
 @media(max-width:700px){.touch-actions button:not(:last-child){width:34px;height:34px;font-size:6px;letter-spacing:.5px}.touch-steering,.touch-actions{gap:5px}}
 @media(max-height:500px){.hero-copy{left:24px;width:calc(100% - 48px)}.route-picker{left:min(47vw,380px);width:calc(100vw - min(47vw,380px) - 48px)}.panel-dialog .primary-button{width:100%}}
+#voyage-fade{position:absolute;inset:0;background:radial-gradient(ellipse at 50% 100%,#d6ddd8,#8d9fabbf);opacity:0;pointer-events:none;z-index:6;will-change:opacity}
+.riding .brand,.riding .top-caption,.riding #sound-toggle,.riding #help-button{display:none}.riding .topbar{justify-content:flex-end}.riding .distance{top:32px;left:34px}.riding .distance>strong{font-size:26px}.riding .distance>small,.riding .ride-progress{display:none}.boost-meter{opacity:0;transition:opacity .3s}.boost-meter.heat-visible{opacity:.8}.route{backdrop-filter:blur(5px);background:#15191c55}.route.active{background:#ff80540a}.hero-copy h1{text-shadow:0 2px 35px #14192233}.riding .vignette{opacity:.12}
+@media(max-width:700px){.riding .distance{left:24px;top:26px}.riding .distance>strong{font-size:23px}.riding .topbar{padding:20px 22px}.riding .icon-button{background:#15191d33}}
+.touch-controls .touch-look{position:absolute;right:0;bottom:62px;width:38px;height:30px;font-size:7px;letter-spacing:1px;border-radius:15px}
+.riding .ride-message{display:none}.riding.rescuing .ride-message{display:block;font-size:24px;top:16%}
+@media(max-width:360px){.touch-controls button{width:44px;height:44px}.touch-controls .touch-small{width:34px;height:34px;font-size:6px}.touch-controls .touch-actions button:not(:last-child){width:30px;height:30px;font-size:5.5px}}

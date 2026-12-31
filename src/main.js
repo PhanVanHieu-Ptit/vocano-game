@@ -1,148 +1,167 @@
 import './style.css';
 import * as THREE from 'three';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { World } from './world.js';
-import { Rider } from './rider.js';
-import { Physics } from './physics.js';
-import { Input } from './input.js';
-import { AudioWorld } from './audio.js';
-import { WORLD_SCALE,ROUTES,ZONES,BOARDS,SUITS,TIMES,clamp,damp,groundHeight,lavaLine,lavaWidth,isLava,zoneAt,loadSave,writeSave,formatDistance,formatTime } from './core.js';
+import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
+import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
+import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js';
+import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
+import {World} from './world.js';
+import {Rider} from './rider.js';
+import {AshPass} from './ash-pass.js';
+import {Input} from './input.js';
+import {AudioWorld} from './audio.js';
+import {hitsHazard} from './course.js';
+import {WORLD_SCALE,ROUTES,ZONES,BOARDS,SUITS,TIMES,clamp,damp,smooth,groundHeight,lavaLine,lavaWidth,isLava,zoneAt,routeCenter,racingLine,loadSave,writeSave,formatDistance,formatTime} from './core.js';
 
-const $=id=>document.getElementById(id);
-const app=$('app'),save=loadSave(),input=new Input(),sound=new AudioWorld();
-let renderer,world,rider,physics,composer,camera,scene;
-let mode='loading',route='full',ready=false,accumulator=0,lastTime=0,worldTime=0,currentZone=-1,messageUntil=0,trickUntil=0,lastSaved=0,runSaved=0,wasHelpPaused=false,island=1;
-let stats={};
-const position=new THREE.Vector3(),previous=new THREE.Vector3(),renderPosition=new THREE.Vector3(),cameraTarget=new THREE.Vector3(),lookTarget=new THREE.Vector3(),smoothLook=new THREE.Vector3();
-let speed=10,steer=0,grounded=true,charge=0,heat=.45,ashZ=-65,engulfed=0,burn=0,spin=0,flip=0,airSpin=0,airFlip=0,airTime=0,finalJump=false,velocity={x:0,y:0,z:0};
-const nearMisses=new Set();let lastGrind=0;
+const $=id=>document.getElementById(id),save=loadSave(),input=new Input(),sound=new AudioWorld(),app=$('app');
+const loadStart=performance.now(),physicsPromise=import('./physics.js').then(async({Physics})=>new Physics().init());
+const position=new THREE.Vector3(),previous=new THREE.Vector3(),renderPosition=new THREE.Vector3(),cameraTarget=new THREE.Vector3(),lookTarget=new THREE.Vector3(),smoothLook=new THREE.Vector3(),cameraAnchor=new THREE.Vector3(),cameraDelta=new THREE.Vector3();
+let renderer,composer,camera,scene,world,rider,physics,bloom,ashPass,ready=false,route='full',mode='loading',stats={};
+let speed=9,steer=0,grounded=true,charge=0,heat=.35,ashZ=-48,engulfed=0,burn=0,spin=0,flip=0,airSpin=0,airFlip=0,airTime=0,jumpGrace=0,queuedJumpUntil=0,finalJump=false,pitch=.26,bank=0,velocity={x:0,y:0,z:0};
+let worldTime=0,lastTime=0,accumulator=0,currentZone=-1,messageUntil=0,trickUntil=0,runSaved=0,lastSaved=0,lastGrind=0,wasHelpPaused=false,island=1,fallTimer=0,fallReason='',rescueTimer=0,fadeUntil=0,thunderCooldown=0;
+let hudDistance=-1,hudUpdate=0,pixelRatio=1,qualityWindow=0,qualityFrames=0,qualitySum=0,lastCpu=0;
+const nearMisses=new Set(),timings={readyMs:0,restartMs:0,switchMs:0},frameSamples=new Float32Array(300);let sampleIndex=0;
 
 async function init(){
   try{
-    renderer=new THREE.WebGLRenderer({canvas:$('game'),antialias:true,powerPreference:'high-performance'});renderer.setPixelRatio(Math.min(devicePixelRatio,1.65));renderer.setSize(innerWidth,innerHeight);renderer.setClearColor(0x35353c);renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.02;
-    scene=new THREE.Scene();camera=new THREE.PerspectiveCamera(58,innerWidth/innerHeight,.1,9000);
-    world=new World(scene);world.build(ROUTES[route].length);world.setTime(save.time);rider=new Rider(scene);rider.equip(save);
-    composer=new EffectComposer(renderer);composer.addPass(new RenderPass(scene,camera));const bloom=new UnrealBloomPass(new THREE.Vector2(innerWidth,innerHeight),.28,.55,1.15);composer.addPass(bloom);composer.addPass(new OutputPass());
-    resetState();camera.position.set(5,position.y+3.2,-8);smoothLook.set(0,position.y-.6,10);camera.lookAt(smoothLook);mode='menu';
-    renderer.setAnimationLoop(frame);
-    physics=await new Physics().init();physics.build(world);ready=true;$('play-button').disabled=false;$('play-label').textContent='Drop in';
-    if(save.sound)updateSoundButton();
+    renderer=new THREE.WebGLRenderer({canvas:$('game'),antialias:true,powerPreference:'high-performance'});
+    pixelRatio=Math.min(devicePixelRatio,innerWidth<700?1.2:1.35);renderer.setPixelRatio(pixelRatio);renderer.setSize(innerWidth,innerHeight);
+    renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.05;renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFShadowMap;renderer.info.autoReset=false;
+    scene=new THREE.Scene();camera=new THREE.PerspectiveCamera(60,innerWidth/innerHeight,.1,8500);
+    world=new World(scene);world.build(ROUTES[route].length);world.prime();world.setTime(save.time);rider=new Rider(scene);rider.equip(save);
+    const target=new THREE.WebGLRenderTarget(innerWidth,innerHeight,{type:THREE.HalfFloatType,depthTexture:new THREE.DepthTexture(innerWidth,innerHeight,THREE.UnsignedIntType)});
+    composer=new EffectComposer(renderer,target);composer.addPass(new RenderPass(scene,camera));ashPass=new AshPass(camera,world);composer.addPass(ashPass);bloom=new UnrealBloomPass(new THREE.Vector2(innerWidth,innerHeight),.24,.45,1.1);composer.addPass(bloom);composer.addPass(new OutputPass());composer.setSize(innerWidth,innerHeight);
+    resetState();menuCamera(true);mode='menu';$('play-label').textContent='Preparing the mountain';
+    const warmup=(async()=>{
+      renderer.setRenderTarget(composer.readBuffer);await renderer.compileAsync(scene,camera);
+      const warmScene=new THREE.Scene(),warmGeo=new THREE.PlaneGeometry(2,2);
+      for(const mat of [ashPass.material,ashPass.composite,bloom.materialHighPassFilter,...bloom.separableBlurMaterials,bloom.compositeMaterial,bloom.blendMaterial,world.materials.tube])if(mat)warmScene.add(new THREE.Mesh(warmGeo,mat));
+      await renderer.compileAsync(warmScene,camera,scene);warmGeo.dispose();renderer.setRenderTarget(null);renderer.setAnimationLoop(frame);
+    })();
+    physics=await physicsPromise;physics.build(world);await warmup;
+    ready=true;timings.readyMs=performance.now()-loadStart;$('play-button').disabled=false;$('play-label').textContent='Drop in';
     window.addEventListener('resize',resize);window.addEventListener('pagehide',persistRun);
-  }catch(error){console.error(error);$('loading-error').classList.remove('hidden');$('loading-error').textContent='The mountain couldn’t load. This game needs WebGL 2 and WebAssembly. Try a recent Chrome, Safari, Firefox, or Edge, then reload.';$('play-label').textContent='Reload to try again';$('play-button').disabled=false;$('play-button').onclick=()=>location.reload();}
+  }catch(error){console.error(error);$('loading-error').classList.remove('hidden');$('loading-error').textContent='The mountain could not load. Please reload in a browser with WebGL 2 and WebAssembly.';$('play-label').textContent='Reload to try again';$('play-button').disabled=false;$('play-button').onclick=()=>location.reload();}
 }
-function resetState(){
-  speed=10;steer=0;grounded=true;charge=0;heat=.45;ashZ=-65;engulfed=0;burn=0;spin=0;flip=0;airSpin=0;airFlip=0;airTime=0;finalJump=false;island=1;currentZone=-1;accumulator=0;runSaved=0;lastSaved=0;lastGrind=0;nearMisses.clear();
-  stats={distance:0,elapsed:0,trickPoints:0,score:0,rescues:0};position.set(0,groundHeight(0,0,ROUTES[route].length),0);previous.copy(position);renderPosition.copy(position);world.resetEffects();if(physics?.body)physics.reset(ROUTES[route].length);input.clear();
+function resetState(continuation=false){
+  const old=stats,oldIsland=island;speed=9;steer=0;grounded=true;charge=0;heat=.35;ashZ=-48;engulfed=0;burn=0;spin=flip=airSpin=airFlip=airTime=jumpGrace=0;finalJump=false;pitch=.26;bank=0;velocity={x:0,y:0,z:0};currentZone=-1;accumulator=0;lastSaved=0;lastGrind=0;hudDistance=-1;hudUpdate=0;nearMisses.clear();
+  queuedJumpUntil=0;island=continuation?oldIsland+1:1;
+  stats={distance:continuation?old.distance:0,routeDistance:0,elapsed:continuation?old.elapsed:0,routeTime:0,trickPoints:0,score:continuation?old.score:0,baseScore:continuation?old.score:0,baseDistance:continuation?old.distance:0,multiplier:1,rescues:continuation?old.rescues:0};
+  if(!continuation)runSaved=0;world.resetEffects();world.ensure(0);physics?.reset(ROUTES[route].length);physics?.sync(world,0);rider?.reset();rider?.equip(save);
+  position.set(0,groundHeight(0,0,ROUTES[route].length),0);previous.copy(position);renderPosition.copy(position);cameraAnchor.copy(position);if(!continuation)input.clear();
   $('ride-message').textContent='';$('trick-message').textContent='';$('first-hint').style.opacity='1';app.classList.remove('burning','ash-danger');
 }
-function start(){
-  if(!ready)return;closeDialogs();persistRun();resetState();mode='playing';app.classList.add('riding');$('menu').classList.add('hidden');$('hud').classList.remove('hidden');$('touch-controls').classList.remove('hidden');$('pause-button').classList.remove('hidden');
-  camera.position.set(0,position.y+3.1,-6);smoothLook.set(0,position.y+.5,9);camera.lookAt(smoothLook);
-  if(save.sound)sound.enable(true);announce('Find your line.',2.8);
+function followCamera(){camera.position.set(position.x,position.y+2.65,position.z-5.5);smoothLook.set(position.x,position.y+.6,position.z+9);camera.lookAt(smoothLook);}
+function menuCamera(snap=false){
+  const mobile=innerWidth<700;cameraTarget.set(mobile?3.3:5.4,position.y+3.1,mobile?-9.7:-8.5);lookTarget.set(mobile?-1.1:0,position.y-.5,10);
+  if(snap){camera.position.copy(cameraTarget);smoothLook.copy(lookTarget);camera.lookAt(smoothLook);}
 }
-function showMenu(){persistRun();closeDialogs();mode='menu';resetState();app.classList.remove('riding');$('menu').classList.remove('hidden');$('hud').classList.add('hidden');$('touch-controls').classList.add('hidden');$('pause-button').classList.add('hidden');updateBest();}
+function start(continuation=false){
+  if(!ready)return;const t=performance.now();closeDialogs();if(!continuation)persistRun();resetState(continuation);mode='playing';app.classList.add('riding');app.classList.remove('rescuing');$('menu').classList.add('hidden');$('hud').classList.remove('hidden');$('touch-controls').classList.remove('hidden');$('pause-button').classList.remove('hidden');followCamera();
+  if(save.sound)sound.enable(true);announce(continuation?`Island ${island}. Keep the line.`:'The middle won’t save you.',2.6);timings.restartMs=performance.now()-t;
+}
+function showMenu(){persistRun();closeDialogs();mode='menu';resetState();app.classList.remove('riding');$('menu').classList.remove('hidden');$('hud').classList.add('hidden');$('touch-controls').classList.add('hidden');$('pause-button').classList.add('hidden');$('voyage-fade').style.opacity='0';menuCamera(true);updateBest();}
 function pause(){if(mode!=='playing')return;mode='paused';input.clear();$('pause-dialog').showModal();}
 function resume(){closeDialogs();mode='playing';input.clear();accumulator=0;}
 function closeDialogs(){document.querySelectorAll('dialog[open]').forEach(d=>d.close());}
-function persistRun(){if(!stats.distance)return;const newDistance=Math.max(0,stats.distance-runSaved);save.totalDistance+=newDistance;runSaved=stats.distance;save.best[route]=Math.max(save.best[route],Math.round(stats.score));writeSave(save);}
-function finish(reason,success=false){
-  if(mode!=='playing')return;mode='result';persistRun();input.clear();app.classList.remove('burning','ash-danger');
-  $('result-eyebrow').textContent=success?'THE CABLE CATCHES. YOU MADE IT.':'THE MOUNTAIN WINS. THIS TIME.';
-  $('result-title').innerHTML=success?'The sea is<br/><em>yours.</em>':'Dust yourself <em>off.</em>';
-  $('result-description').textContent=reason;$('result-distance').textContent=formatDistance(stats.distance);$('result-score').textContent=formatDistance(stats.score);$('result-time').textContent=formatTime(stats.elapsed);
-  $('retry-button').firstElementChild.textContent=success?'Ride the next island':'One more run';$('result-dialog').showModal();
+function persistRun(){if(!stats.distance)return;save.totalDistance+=Math.max(0,stats.distance-runSaved);runSaved=stats.distance;save.best[route]=Math.max(save.best[route],Math.round(stats.score));writeSave(save);}
+function finish(reason){
+  if(mode!=='playing')return;mode='falling';fallTimer=0;fallReason=reason;persistRun();input.clear();sound.impact(1);physics.crash(rider,velocity);app.classList.remove('burning','ash-danger');
+}
+function showResult(){
+  mode='result';$('result-eyebrow').textContent='THE MOUNTAIN WINS. THIS TIME.';$('result-title').innerHTML='Find another <em>line.</em>';$('result-description').textContent=fallReason;$('result-distance').textContent=formatDistance(stats.distance);$('result-score').textContent=formatDistance(stats.score);$('result-time').textContent=formatTime(stats.elapsed);$('retry-button').firstElementChild.textContent='One more run';$('result-dialog').showModal();
+}
+function rescue(){
+  mode='rescue';app.classList.add('rescuing');rescueTimer=0;stats.routeDistance=ROUTES[route].length;stats.distance=stats.baseDistance+stats.routeDistance;stats.score+=1500;stats.rescues++;persistRun();position.y=3.62;physics.pos.Set(position.x,position.y+physics.radius,position.z);physics.bi.SetPosition(physics.body.GetID(),physics.pos,physics.J.EActivation_Activate);physics.setVelocity(0,0,0);speed=4;sound.impact(.7);announce('The cable catches. Keep going.',3.0);$('touch-controls').classList.add('hidden');
 }
 function announce(text,seconds=2.8){$('ride-message').textContent=text;messageUntil=worldTime+seconds;$('ride-message').style.opacity='1';}
-function trick(text,points=0){$('trick-message').textContent=text+(points?'\n+'+formatDistance(points):'');trickUntil=worldTime+2.3;if(points)stats.trickPoints+=points;}
+function trick(text,points=0,multiplier=0){$('trick-message').textContent=text+(points?`\n+${formatDistance(points)}  ·  ×${(stats.multiplier+multiplier).toFixed(2)}`:'');trickUntil=worldTime+2;stats.trickPoints+=points;stats.multiplier=Math.min(5,stats.multiplier+multiplier);}
+const wrapped=a=>Math.atan2(Math.sin(a),Math.cos(a));
 
 function fixedStep(dt){
-  const length=ROUTES[route].length,end=length*WORLD_SCALE;
-  previous.copy(position);stats.elapsed+=dt;steer=damp(steer,input.steer,9,dt);
-  const boosting=input.boost&&heat>.015;
-  if(boosting)speed=damp(speed,37,8,dt);
-  const acceleration=6.7-speed*speed*.0105-Math.abs(steer)*1.5-(input.brake?13:0)+(input.crouch?3.9:0)+(boosting?15:0);
-  speed=clamp(speed+acceleration*dt,4,boosting?43:input.crouch?32:29);
-  if(boosting)heat=Math.max(0,heat-dt*.27);
-  const globalZ=position.z+world.origin,ground=groundHeight(position.x,globalZ,length);
-  grounded=!finalJump&&position.y-ground<.19&&velocity.y<1;
-  if(input.jump&&grounded)charge=Math.min(1,charge+dt*1.5);
-  let vy=velocity.y;
-  const vx=-steer*(5.3+speed*.22)*(input.brake?.7:1);
-  if(grounded){const nextY=groundHeight(position.x+vx*.025,globalZ+speed*.025,length);vy=(nextY-ground)/.025-.45;}
-  if(input.jumpReleased&&grounded){vy=5.2+charge*7.2;charge=0;grounded=false;airSpin=0;airFlip=0;airTime=0;sound.impact(.13);}
-  if(!input.jump&&!input.jumpReleased)charge=0;
-  if(!grounded){airTime+=dt;if(input.steer){spin+=input.steer*dt*4.6;airSpin+=Math.abs(input.steer)*dt*4.6;}if(input.flip){flip+=input.flip*dt*4.2;airFlip+=Math.abs(input.flip)*dt*4.2;}}
-  else if(airTime>.12){const turns=Math.floor((airSpin+.4)/(Math.PI*2)),flips=Math.floor((airFlip+.4)/(Math.PI*2));const points=turns*450+flips*650+(input.grab?200:0)+Math.round(airTime*45);trick([turns?`${turns*360}° SPIN`:'',flips?'BACKFLIP':'',input.grab?'ASH GRAB':''].filter(Boolean).join(' + ')||'CLEAN LANDING',points);rider.squash=1;sound.impact(Math.min(1,airTime*.4));airTime=0;airSpin=0;airFlip=0;}
-  if(grounded){spin=damp(spin,Math.round(spin/(Math.PI*2))*Math.PI*2,14,dt);flip=damp(flip,Math.round(flip/(Math.PI*2))*Math.PI*2,14,dt);}
-  if(globalZ>=end-1&&!finalJump){finalJump=true;vy=Math.max(5,vy);grounded=false;announce('One last leap.',2);}
-  physics.setVelocity(vx,vy,speed);physics.step(dt);velocity=physics.read(position);
-  stats.distance=clamp((position.z+world.origin)/WORLD_SCALE,0,length);
-  stats.score=stats.distance+stats.trickPoints;
-  // The ash front advances independently. Tucking or heat keeps you ahead.
-  ashZ+=(24+Math.min(3.3,stats.elapsed*.035))*dt;
-  const gap=position.z+world.origin-ashZ;
-  if(gap<0)engulfed+=dt;else engulfed=Math.max(0,engulfed-dt*2);
-  if(engulfed>2){finish('The ash caught your line. Tuck early, and save a little heat for the escape.');return;}
-  if(Math.abs(position.x)>79){finish('You rode beyond the ridge. Keep your line between the basalt shoulders.');return;}
-  const z=position.z+world.origin;
-  if(grounded&&isLava(position.x,z,length)){burn+=dt;heat=Math.min(1,heat+dt*.2);}else burn=Math.max(0,burn-dt*.8);
-  if(burn>3){finish('Three seconds on lava was all the board could take. Jump the glowing cracks.');return;}
-  const nearLava=[0,1].some(l=>Math.abs(position.x-lavaLine(z,l))<lavaWidth(z,length,l)+3);
-  if(nearLava&&grounded)heat=Math.min(1,heat+dt*.18);
-  if(grounded)for(let i=0;i<world.hazards.length;i++){
-    const h=world.hazards[i];if(Math.abs(h.z-z)>6)continue;const dist=Math.hypot(h.x-position.x,h.z-z);
-    if(dist<h.radius+.17){sound.impact(1);finish(`A ${h.type==='house'?'village wall':h.type} ended this line. Carve around it, or jump clear.`);return;}
-    if(dist<h.radius+2.3&&!nearMisses.has(i)){nearMisses.add(i);trick('CLOSE CALL',125);heat=Math.min(1,heat+.04);}
+  const length=ROUTES[route].length,end=length*WORLD_SCALE;previous.copy(position);stats.elapsed+=dt;stats.routeTime+=dt;jumpGrace=Math.max(0,jumpGrace-dt);
+  const z=position.z+world.origin,ground=world.surfaceHeight(position.x,z),slope=(world.surfaceHeight(position.x,z+.3)-ground)/.3;
+  const expectedVy=slope*speed;grounded=!finalJump&&jumpGrace<=0&&position.y-ground<.30&&position.y-ground>-.45&&velocity.y-expectedVy<2.5;
+  steer=damp(steer,input.steer,grounded?9:4,dt);const boosting=input.boost&&heat>.02;
+  if(boosting){speed=damp(speed,34,8,dt);heat=Math.max(0,heat-dt*.34);}
+  const drag=input.crouch?.0064:.0102,gravity=Math.max(3.8,-slope*17);
+  speed=clamp(speed+(gravity-speed*speed*drag-Math.pow(steer,2)*(2.4+speed*.065)-(input.brake?12:0))*dt,3.5,boosting?37:30);
+  const vx=damp(velocity.x,-steer*(4.8+speed*.29),grounded?10:2.5,dt);let vy=velocity.y;
+  if(grounded){const next=world.surfaceHeight(position.x+vx*.03,z+speed*.03);vy=(next-ground)/.03-.45;pitch=damp(pitch,Math.atan(-slope),12,dt);const sideSlope=(groundHeight(position.x+.3,z,length)-groundHeight(position.x-.3,z,length))/.6;bank=damp(bank,-Math.atan(sideSlope)*.6,8,dt);}
+  if(input.jump&&grounded)charge=Math.min(1,charge+dt*1.6);
+  if(queuedJumpUntil>worldTime&&grounded){vy=4.5+charge*6.5;charge=0;queuedJumpUntil=0;grounded=false;jumpGrace=.18;airSpin=airFlip=airTime=0;sound.impact(.1);}
+  if(!input.jump&&queuedJumpUntil<=worldTime)charge=0;
+  if(!grounded&&!finalJump){airTime+=dt;if(input.steer&&input.grab){spin+=input.steer*dt*6.2;airSpin+=Math.abs(input.steer)*dt*6.2;}else spin=damp(spin,Math.round(spin/(Math.PI*2))*Math.PI*2,5,dt);if(input.flip){flip+=input.flip*dt*5.9;airFlip+=Math.abs(input.flip)*dt*5.9;}else flip=damp(flip,Math.round(flip/(Math.PI*2))*Math.PI*2,5,dt);}
+  else if(grounded&&airTime>.12){
+    if(airTime>.38&&(Math.abs(wrapped(flip))>.85||Math.abs(wrapped(spin))>1.15)){finish('You landed sideways. Release the trick before touchdown to square up the board.');return;}
+    const turns=Math.floor((airSpin+.35)/(Math.PI*2)),flips=Math.floor((airFlip+.35)/(Math.PI*2)),points=turns*450+flips*650+(input.grab?200:0)+Math.round(airTime*45);
+    trick([turns?`${turns*360}° SPIN`:'',flips?'BACKFLIP':'',input.grab?'ASH GRAB':''].filter(Boolean).join(' + ')||'CLEAN LANDING',points,turns*.25+flips*.35);rider.squash=1;sound.impact(Math.min(1,airTime*.4));airTime=airSpin=airFlip=0;
   }
-  for(const rail of world.rails)if(grounded&&Math.abs(position.x-rail.x)<.7&&z>rail.start&&z<rail.end){heat=Math.min(1,heat+dt*.3);stats.trickPoints+=dt*55;if(worldTime-lastGrind>1){trick('STEEL GRIND');lastGrind=worldTime;}}
-  for(const bomb of world.bombs)if(bomb.hit&&grounded&&Math.hypot(bomb.x-position.x,bomb.z-z)<2){sound.impact(1);finish('A lava bomb found your line. Watch the orange circles before they land.');return;}
-  if(finalJump){
-    const deckStart=end+16,deckEnd=end+60;
-    if(position.y<=4&&z>deckStart&&z<deckEnd&&Math.abs(position.x)<11.5){position.y=3.9;physics.pos.Set(position.x,4.28,position.z);physics.bi.SetPosition(physics.body.GetID(),physics.pos,physics.J.EActivation_Activate);stats.distance=length;stats.score=length+stats.trickPoints+1500;stats.rescues++;sound.impact(.8);finish('You outran the eruption. A new island is waiting beyond the bay.',true);return;}
-    if(position.y<-4||z>deckEnd+15){finish('The ship was so close. Carry more speed to the edge, and aim for the centre of the deck.');return;}
-  }
-  const nextZone=zoneAt(stats.distance,length);if(nextZone!==currentZone){currentZone=nextZone;$('zone-label').textContent=ZONES[nextZone];if(nextZone>0)announce(['','The mountain is coming apart.','Keep off the fire.','Even the forest is running.','Follow the blue.','Nobody stayed behind.','The sea is waiting.'][nextZone],3);}
-  if(stats.elapsed-lastSaved>5){persistRun();lastSaved=stats.elapsed;}
-  // Shift both draw and collision coordinates together every kilometre.
-  if(z-world.origin>1000*WORLD_SCALE&&!finalJump){const amount=1000*WORLD_SCALE;physics.shiftOrigin(amount);world.shiftOrigin(amount);position.z-=amount;previous.z-=amount;renderPosition.z-=amount;camera.position.z-=amount;smoothLook.z-=amount;}
+  if(grounded){spin=damp(spin,Math.round(spin/(Math.PI*2))*Math.PI*2,15,dt);flip=damp(flip,Math.round(flip/(Math.PI*2))*Math.PI*2,15,dt);}
+  for(const ramp of world.ramps)if(!ramp.used&&grounded&&Math.hypot(position.x-ramp.x,z-ramp.z)<3.3){ramp.used=true;vy=Math.max(vy,5.5);jumpGrace=.15;grounded=false;trick('CRATER LIP');}
+  if(z>=end-2.6&&!finalJump){finalJump=true;vy=Math.max(vy,speed*.27);grounded=false;announce('Make the deck.',2);}
+  physics.orient(-steer*.24,pitch);physics.setVelocity(vx,vy,speed);physics.step(dt);velocity=physics.read(position);
+  const nextZ=position.z+world.origin;stats.routeDistance=clamp(nextZ/WORLD_SCALE,0,length);stats.distance=stats.baseDistance+stats.routeDistance;stats.score=stats.baseScore+stats.routeDistance*stats.multiplier+stats.trickPoints;
+  ashZ+=(24.2+Math.min(1.7,stats.routeTime*.025))*dt;const gap=nextZ-ashZ;if(gap<0)engulfed+=dt;else engulfed=Math.max(0,engulfed-dt*2);
+  if(engulfed>2){finish('The ash swallowed your line. Keep speed through soft turns and earn heat along the glowing cracks.');return;}
+  if(Math.abs(position.x-routeCenter(nextZ,length))>55){finish('The ridge gave way. Look downhill and stay inside the volcanic valley.');return;}
+  if(grounded&&isLava(position.x,nextZ,length)&&burn===0){burn=.001;sound.impact(.25);}if(burn>0)burn+=dt;
+  if(burn>3){finish('Lava burned through the board. Jump the transverse fissures, or land on the floating basalt.');return;}
+  const nearLava=[0,1].some(l=>Math.abs(position.x-lavaLine(nextZ,l,length))<lavaWidth(nextZ,length,l)+2.5);if(nearLava&&grounded)heat=Math.min(1,heat+dt*.21);
+  for(const h of world.hazards){if(Math.abs(h.z-nextZ)>8)continue;if(hitsHazard(position.x,position.y,nextZ,h,length)){finish(h.type==='tree'?'A white trunk caught the board. Read the gaps before the forest closes.':h.type==='house'||h.type==='bus'?'That village line ended in steel and stone. Find the gap or carry the jump.':'The middle of the rock garden is blocked. Read the gap and carve early.');return;}if(Math.hypot(h.x-position.x,h.z-nextZ)<h.radius+1.8&&!nearMisses.has(h.id)){nearMisses.add(h.id);trick('CLOSE CALL',100,.04);heat=Math.min(1,heat+.035);}}
+  for(const rail of world.rails)if(grounded&&Math.abs(position.x-(routeCenter(nextZ,length)+rail.x))<.65&&nextZ>rail.start&&nextZ<rail.end){heat=Math.min(1,heat+dt*.32);stats.trickPoints+=dt*65;stats.multiplier=Math.min(5,stats.multiplier+dt*.06);if(worldTime-lastGrind>1){trick('STEEL GRIND');lastGrind=worldTime;}}
+  for(const bomb of world.bombs)if(bomb.hit&&Math.hypot(bomb.x-position.x,bomb.z-nextZ)<3.1&&position.y-groundHeight(position.x,nextZ,length)<3){finish('A lava bomb found your line. Leave the amber impact ring before the rock lands.');return;}
+  if(finalJump){if(position.y<=3.85&&nextZ>end+29&&nextZ<end+71&&Math.abs(position.x)<11.1){rescue();return;}if(position.y<-3||nextZ>end+76){finish('You missed the ship. Carry speed over the lip and line up with the deck before take-off.');return;}}
+  const nextZone=zoneAt(stats.routeDistance,length);if(nextZone!==currentZone){currentZone=nextZone;$('zone-label').textContent=ZONES[nextZone];if(nextZone>0)announce(['','Read the impact rings.','Jump the fire. Trust the basalt.','The forest has no straight line.','Put the board on the wall.','Roofs. Steel. One clean line.','Keep speed. Find the ship.'][nextZone],2.5);}
+  if(stats.routeTime-lastSaved>5){persistRun();lastSaved=stats.routeTime;}
+  if(position.z>1000*WORLD_SCALE&&!finalJump){const amount=1000*WORLD_SCALE;physics.shiftOrigin(amount);world.shiftOrigin(amount);position.z-=amount;previous.z-=amount;renderPosition.z-=amount;camera.position.z-=amount;smoothLook.z-=amount;cameraAnchor.z-=amount;}
 }
 function updateHUD(){
-  $('distance').textContent=formatDistance(stats.distance);$('progress-fill').style.width=`${clamp(stats.distance/ROUTES[route].length,0,1)*100}%`;$('boost-fill').style.width=`${heat*100}%`;
-  const gap=(position.z+world.origin-ashZ)/WORLD_SCALE,danger=gap<130||burn>.3;$('danger').classList.toggle('hidden',!danger);
-  $('danger-text').textContent=burn>.3?`BOARD OVERHEATING · ${Math.max(0,3-burn).toFixed(1)}s TO GET CLEAR`:engulfed>0?'YOU’RE IN THE ASH · BOOST NOW':`ASH ${Math.max(0,Math.round(gap))} m BEHIND · TUCK OR BOOST`;
-  app.classList.toggle('ash-danger',engulfed>0);app.classList.toggle('burning',burn>.3);$('first-hint').style.opacity=stats.elapsed>8?'0':'1';
+  const distance=Math.floor(stats.distance);if(distance!==hudDistance){$('distance').textContent=formatDistance(distance);hudDistance=distance;}
+  $('progress-fill').style.width=`${stats.routeDistance/ROUTES[route].length*100}%`;$('boost-fill').style.width=`${heat*100}%`;
+  const gap=(position.z+world.origin-ashZ)/WORLD_SCALE,danger=gap<100||burn>0;$('danger').classList.toggle('hidden',!danger);$('boost-meter').classList.toggle('heat-visible',input.boost||heat<.15||danger);
+  $('danger-text').textContent=burn>0?`BOARD BURNING · ${Math.max(0,3-burn).toFixed(1)}s`:engulfed>0?'IN THE ASH · BOOST OUT':`ASH ${Math.max(0,Math.round(gap))} m · KEEP YOUR SPEED`;
+  app.classList.toggle('ash-danger',engulfed>0);app.classList.toggle('burning',burn>0);$('first-hint').style.opacity=stats.routeTime>5?'0':'1';
 }
 function frame(now){
-  const dt=Math.min((now-lastTime)/1000||0,.05);lastTime=now;const playing=mode==='playing',paused=mode==='paused';if(!paused)worldTime+=dt;
-  input.update();if(input.pausePressed&&playing)pause();else if(input.pausePressed&&mode==='paused'&&$('pause-dialog').open)resume();
-  if(input.padStart&&mode==='menu'&&ready&&!document.querySelector('dialog[open]'))start();
-  if(playing){accumulator+=dt;while(accumulator>=1/60&&mode==='playing'){fixedStep(1/60);accumulator-=1/60;}renderPosition.lerpVectors(previous,position,clamp(accumulator*60,0,1));if(grounded)world.emitDust(renderPosition,steer,speed);updateHUD();}
-  else renderPosition.copy(position);
-  const menu=mode==='menu'||mode==='loading',ground=groundHeight(position.x,position.z+world.origin,ROUTES[route].length);
-  rider.update(paused?0:dt,{position:renderPosition,steer:menu?Math.sin(worldTime*.25)*.12:steer,speed:menu?0:speed,crouch:playing&&(input.crouch||charge>.1),grounded:menu||grounded,ground,spin,flip,grab:!grounded&&input.grab,lookBack:playing&&((stats.elapsed>13&&stats.elapsed<15)||(stats.elapsed>37&&stats.elapsed<39))},worldTime);
-  if(menu){
-    const mobile=innerWidth<700;
-    cameraTarget.set((mobile?2:5)+Math.sin(worldTime*.09)*.3,position.y+(mobile?3.8:3.2),mobile?-10:-8);
-    lookTarget.set(mobile?-1.4:0,position.y-.6,10);
+  const frameStart=performance.now(),dt=Math.min((now-lastTime)/1000||0,.05);lastTime=now;const paused=mode==='paused';if(!paused)worldTime+=dt;
+  input.update();if(input.pausePressed&&mode==='playing')pause();else if(input.pausePressed&&mode==='paused'&&$('pause-dialog').open)resume();if(input.padStart&&mode==='menu'&&ready&&!document.querySelector('dialog[open]'))start();
+  if(input.jumpReleased&&mode==='playing')queuedJumpUntil=worldTime+.16;
+  if(mode==='playing'){
+    accumulator+=dt;while(accumulator>=1/60&&mode==='playing'){fixedStep(1/60);accumulator-=1/60;}renderPosition.lerpVectors(previous,position,clamp(accumulator*60,0,1));if(grounded)world.emitDust(renderPosition,steer,speed);
+    if(worldTime-hudUpdate>.08){updateHUD();hudUpdate=worldTime;}
+  }else if(mode==='falling'){
+    fallTimer+=dt;accumulator+=dt;while(accumulator>=1/60){physics.step(1/60);accumulator-=1/60;}physics.updateRagdoll();if(fallTimer>1.3)showResult();
+  }else if(mode==='rescue'){
+    rescueTimer+=dt;speed=damp(speed,0,3,dt);position.z=Math.min(position.z+speed*dt,world.end-world.origin+59);renderPosition.copy(position);
+    $('voyage-fade').style.opacity=String(smooth(1.5,2.5,rescueTimer));if(rescueTimer>2.6){fadeUntil=worldTime+.7;start(true);}
+  }else renderPosition.copy(position);
+  const menu=mode==='menu'||mode==='loading',playing=mode==='playing',ground=world.surfaceHeight(position.x,position.z+world.origin);
+  if(!paused&&!menu&&mode!=='falling'&&mode!=='result'){cameraDelta.copy(renderPosition).sub(cameraAnchor);camera.position.add(cameraDelta);smoothLook.add(cameraDelta);}cameraAnchor.copy(renderPosition);
+  rider.update(paused?0:dt,{position:renderPosition,steer:menu?.06*Math.sin(worldTime*.25):steer,speed:menu?0:speed,crouch:playing&&(input.crouch||charge>.1),grounded:menu||grounded,ground,spin,flip,pitch,bank,grab:!grounded&&input.grab,lookBack:playing&&((stats.routeTime>13&&stats.routeTime<14.6)||(stats.routeTime>36&&stats.routeTime<37.6)),celebrate:mode==='rescue'},worldTime);
+  if(menu)menuCamera();else if(mode==='rescue'){
+    const angle=smooth(.2,2.0,rescueTimer)*2.05;cameraTarget.set(position.x+Math.sin(angle)*6,position.y+2.6,position.z-Math.cos(angle)*6);lookTarget.set(position.x,position.y+.8,position.z);
+  }else if(input.lookBack&&playing){
+    cameraTarget.set(position.x+3.4,renderPosition.y+2.0,renderPosition.z+6);lookTarget.set(position.x,renderPosition.y+1.5,renderPosition.z);
   }else{
-    const final=finalJump?1:0,back=5+speed*.035;
-    cameraTarget.set(position.x+steer*.7,Math.max(renderPosition.y+2.7,ground+3)-final*.2,renderPosition.z-back);
-    lookTarget.set(position.x-steer*1.6,renderPosition.y+.6-final*1.5,renderPosition.z+6+speed*.09);
+    const back=5.1+speed*.025;cameraTarget.set(position.x+steer*.55,Math.max(renderPosition.y+2.4,ground+2.8),renderPosition.z-back);lookTarget.set(position.x-steer*1.5,renderPosition.y+.55-(finalJump?1.7:0),renderPosition.z+7+speed*.08);
+    if(currentZone===4){const cz=cameraTarget.z+world.origin,center=routeCenter(cz,world.length);cameraTarget.x=clamp(cameraTarget.x,center-12,center+12);}
+    const camGround=groundHeight(cameraTarget.x,cameraTarget.z+world.origin,world.length);cameraTarget.y=Math.max(cameraTarget.y,camGround+.6);
+    for(const h of world.hazards)if(Math.abs(h.z-(cameraTarget.z+world.origin))<h.radius+1&&Math.hypot(h.x-cameraTarget.x,h.z-cameraTarget.z-world.origin)<h.radius+.8)cameraTarget.y=Math.max(cameraTarget.y,groundHeight(h.x,h.z,world.length)+h.height+.5);
   }
-  camera.position.lerp(cameraTarget,1-Math.exp(-dt*(menu?1.4:4.4)));smoothLook.lerp(lookTarget,1-Math.exp(-dt*5));camera.lookAt(smoothLook);if(playing)camera.rotateZ(-steer*.025);
-  const targetFov=menu?58:58+speed*.23+(input.boost&&heat>.02?5:0);camera.fov=damp(camera.fov,targetFov,3,dt);camera.updateProjectionMatrix();
-  if(!paused)world.update(worldTime,dt,renderPosition,ashZ,camera,playing);
-  if(worldTime>messageUntil)$('ride-message').style.opacity='0';if(worldTime>trickUntil)$('trick-message').textContent='';
-  sound.update(playing?speed:0,(position.z+world.origin-ashZ)/WORLD_SCALE,worldTime,playing,finalJump);composer.render();
-  // Read-only telemetry for performance measurement and reproducible integration checks.
-  window.__ASHFALL__={ready,mode,route,zone:currentZone,distance:stats.distance,score:stats.score,elapsed:stats.elapsed,position:{x:position.x,y:position.y,z:position.z+world.origin},grounded,heat,ashGap:(position.z+world.origin-ashZ)/WORLD_SCALE,burn,finalJump,island,physics:'Jolt',fixedHz:60,geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,drawCalls:renderer.info.render.calls};
+  if(!paused){camera.position.lerp(cameraTarget,1-Math.exp(-dt*(menu?1.5:5.5)));smoothLook.lerp(lookTarget,1-Math.exp(-dt*6));camera.lookAt(smoothLook);if(playing)camera.rotateZ(-steer*.025);camera.fov=damp(camera.fov,menu?58:59+speed*.25+(input.boost&&heat>.02?3:0),3,dt);camera.updateProjectionMatrix();}
+  if(!paused)world.update(worldTime,dt,renderPosition,ashZ,camera,playing,speed);
+  if(ready&&!paused){if(world.prepareBudget())physics.sync(world,position.z+world.origin);if(world.framesSinceStream%12===1)physics.sync(world,position.z+world.origin);}
+  if(worldTime>messageUntil)$('ride-message').style.opacity='0';if(worldTime>trickUntil)$('trick-message').textContent='';if(mode!=='rescue')$('voyage-fade').style.opacity=String(fadeUntil>worldTime?(fadeUntil-worldTime)/.7:0);
+  thunderCooldown-=dt;if(playing&&world.ashPressure>.1&&thunderCooldown<0){sound.impact(.35+world.ashPressure*.45);thunderCooldown=4;}
+  sound.update(playing?speed:0,(position.z+world.origin-ashZ)/WORLD_SCALE,worldTime,playing,finalJump);renderer.info.reset();composer.render();lastCpu=performance.now()-frameStart;
+  frameSamples[sampleIndex++%300]=dt*1000;qualityFrames++;qualitySum+=dt;qualityWindow+=dt;
+  if(qualityWindow>4&&qualityFrames>60&&ready){const avg=qualitySum/qualityFrames;if(avg>.023&&pixelRatio>.8){pixelRatio=Math.max(.8,pixelRatio*.86);resize(false);world.sunLight.shadow.mapSize.set(1024,1024);world.sunLight.shadow.map?.dispose();world.sunLight.shadow.map=null;}qualityWindow=qualitySum=qualityFrames=0;}
+  window.__ASHFALL__={ready,mode,route,zone:currentZone,distance:stats.distance,routeDistance:stats.routeDistance,score:stats.score,elapsed:stats.elapsed,routeTime:stats.routeTime,multiplier:stats.multiplier,position:{x:position.x,y:position.y,z:position.z+world.origin},speed,grounded,tucking:!!input.crouch,musicReady:!!sound.music,spin,flip,airTime,verticalSpeed:velocity.y,contactError:position.y-ground,reason:fallReason,heat,ashGap:(position.z+world.origin-ashZ)/WORLD_SCALE,burn,finalJump,island,rescues:stats.rescues,physics:'Jolt',fixedHz:60,geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,activeBodies:physics?.bodyCount||0,streamedChunks:world.chunks.length,queuedChunks:world.queue.length,maxTerrainBuildMs:world.maxBuildMs,maxPhysicsBuildMs:physics?.maxBuildMs||0,cpuMs:lastCpu,pixelRatio,ashHalfResolution:true,timings:{...timings}};
 }
-function resize(){if(!renderer)return;camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setPixelRatio(Math.min(devicePixelRatio,1.65));renderer.setSize(innerWidth,innerHeight);composer.setPixelRatio(Math.min(devicePixelRatio,1.65));composer.setSize(innerWidth,innerHeight);}
+function resize(resetRatio=true){if(!renderer)return;if(resetRatio)pixelRatio=Math.min(devicePixelRatio,innerWidth<700?1.2:1.35);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setPixelRatio(pixelRatio);renderer.setSize(innerWidth,innerHeight);world.dust.material.uniforms.uHeight.value=innerHeight*pixelRatio;composer.setPixelRatio(pixelRatio);composer.setSize(innerWidth,innerHeight);}
 function updateBest(){$('best-score').textContent=save.best[route]?formatDistance(save.best[route]):'—';}
 function updateSoundButton(){$('sound-toggle').classList.toggle('sound-on',save.sound);$('sound-toggle').setAttribute('aria-label',save.sound?'Turn sound off':'Turn sound on');}
+
 function renderGear(){
   $('gear-distance').textContent=`${formatDistance(save.totalDistance)} m ridden. Every metre takes you further.`;
   for(const [id,choices,key] of [['board-options',BOARDS,'board'],['suit-options',SUITS,'suit'],['time-options',TIMES,'time']]){
@@ -155,17 +174,18 @@ function renderGear(){
     });
   }
 }
-$('play-button').addEventListener('click',start);$('pause-button').addEventListener('click',pause);$('resume-button').addEventListener('click',resume);$('restart-button').addEventListener('click',start);$('quit-button').addEventListener('click',showMenu);$('result-menu-button').addEventListener('click',showMenu);
-$('retry-button').addEventListener('click',()=>{const continuation=stats.rescues>0,oldScore=stats.score,oldIsland=island;start();if(continuation){island=oldIsland+1;stats.trickPoints=oldScore;announce('Another island. Another line.',3);}});
+
+$('play-button').addEventListener('click',()=>start());$('pause-button').addEventListener('click',pause);$('resume-button').addEventListener('click',resume);$('restart-button').addEventListener('click',()=>start());$('quit-button').addEventListener('click',showMenu);$('result-menu-button').addEventListener('click',showMenu);$('retry-button').addEventListener('click',()=>start());
 $('sound-toggle').addEventListener('click',()=>{save.sound=!save.sound;writeSave(save);updateSoundButton();sound.enable(save.sound);});
 $('gear-button').addEventListener('click',()=>{renderGear();$('gear-dialog').showModal();});
 $('help-button').addEventListener('click',()=>{wasHelpPaused=mode==='playing';if(wasHelpPaused){mode='paused';input.clear();}$('help-dialog').showModal();});
 function closeHelp(){$('help-dialog').close();if(wasHelpPaused){mode='playing';input.clear();wasHelpPaused=false;}}
 $('help-dialog').querySelector('.close-dialog').addEventListener('click',closeHelp);document.querySelector('.close-help').addEventListener('click',closeHelp);$('gear-dialog').querySelector('.close-dialog').addEventListener('click',()=>$('gear-dialog').close());
 $('help-dialog').addEventListener('cancel',e=>{e.preventDefault();closeHelp();});$('pause-dialog').addEventListener('cancel',e=>{e.preventDefault();resume();});$('result-dialog').addEventListener('cancel',e=>{e.preventDefault();showMenu();});
-document.querySelectorAll('[data-route]').forEach(button=>button.addEventListener('click',()=>{
-  if(!ready||route===button.dataset.route)return;const oldY=position.y;route=button.dataset.route;world.build(ROUTES[route].length);physics.build(world);resetState();camera.position.y+=position.y-oldY;smoothLook.y+=position.y-oldY;world.setTime(save.time);document.querySelectorAll('[data-route]').forEach(b=>{b.classList.toggle('active',b===button);b.setAttribute('aria-pressed',String(b===button));});updateBest();
+document.querySelectorAll('[data-route]').forEach(button=>button.addEventListener('click',async()=>{
+  if(!ready||route===button.dataset.route)return;const t=performance.now();ready=false;$('play-button').disabled=true;route=button.dataset.route;world.build(ROUTES[route].length);world.prime();physics.build(world);resetState();world.setTime(save.time);menuCamera(true);
+  document.querySelectorAll('[data-route]').forEach(b=>{b.classList.toggle('active',b===button);b.setAttribute('aria-pressed',String(b===button));});updateBest();await renderer.compileAsync(scene,camera);timings.switchMs=performance.now()-t;ready=true;$('play-button').disabled=false;
 }));
-window.addEventListener('keydown',e=>{if(e.repeat)return;if((e.code==='Escape'||e.code==='KeyP')&&mode==='playing'){e.preventDefault();pause();}else if(e.code==='KeyP'&&mode==='paused'&&$('pause-dialog').open)resume();else if(e.code==='KeyR'&&mode==='playing')start();});
+window.addEventListener('keydown',e=>{if(e.repeat)return;if((e.code==='Escape'||e.code==='KeyP')&&mode==='playing'){e.preventDefault();pause();}else if(e.code==='KeyP'&&mode==='paused'&&$('pause-dialog').open)resume();else if(e.code==='KeyR'&&['playing','falling','result'].includes(mode))start();});
 window.addEventListener('blur',()=>{if(mode==='playing')pause();});document.addEventListener('visibilitychange',()=>{if(document.hidden&&mode==='playing')pause();});
 updateBest();updateSoundButton();init();

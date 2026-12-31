@@ -1,0 +1,6 @@
+ASHFALL — volcanic escape underscore
+Original instrumental music generated for this game using OpenAI Sound.
+Slow drums, low pulse and bowed ambient textures. No borrowed musical theme.
+The 32-second source is edited into a 30-second loop with a two-second crossfade.
+The MP3 loads only after sound is enabled, then plays and mixes locally.
+Original WAV and matching continuation data are retained in artifacts/audio-originals/.
