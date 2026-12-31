@@ -6,16 +6,47 @@ export const lerp = (a, b, t) => a + (b - a) * t;
 export const damp = (a, b, rate, dt) => lerp(a, b, 1 - Math.exp(-rate * dt));
 export function hash(a, b = 0) { const n = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return n - Math.floor(n); }
 export function zoneAt(distance, length) { return Math.min(6, Math.floor(clamp(distance / length, 0, .9999) * 7)); }
-export function groundHeight(x, z, length) {
-  const end = length * WORLD_SCALE, p = z / end;
-  const base = 18 + (end - z) * .245;
-  const ridge = Math.pow(Math.abs(x) / 70, 2) * (7 + 4 * Math.sin(z * .012));
-  const bumps = Math.sin(z * .045 + x * .018) * 1.4 + Math.sin(z * .108 - x * .09) * .48 + Math.sin(x * .15 + z * .027) * .65;
-  return base + ridge + bumps * (.5 + Math.sin(clamp(p, 0, 1) * Math.PI) * .5);
+export const smooth = (a,b,v) => { const t=clamp((v-a)/(b-a),0,1);return t*t*(3-2*t); };
+export function noise2(x,z) {
+  const ix=Math.floor(x),iz=Math.floor(z),fx=x-ix,fz=z-iz,u=fx*fx*(3-2*fx),v=fz*fz*(3-2*fz);
+  return lerp(lerp(hash(ix,iz),hash(ix+1,iz),u),lerp(hash(ix,iz+1),hash(ix+1,iz+1),u),v);
 }
-export function lavaLine(z, lane = 0) { return lane === 0 ? -27 + Math.sin(z * .021) * 7 + Math.sin(z * .07) * 2 : 26 + Math.sin(z * .028 + 2) * 8; }
-export function lavaWidth(z, length, lane = 0) { const zone = zoneAt(z / WORLD_SCALE, length); return zone === 2 ? (lane === 0 ? 8 : 4) : zone === 4 ? .85 : lane === 0 ? 2.3 : 1.15; }
-export function isLava(x, z, length) { return [0, 1].some(l => Math.abs(x - lavaLine(z, l)) < lavaWidth(z, length, l)); }
+export function routeCenter(z,length) {
+  const p=clamp(z/(length*WORLD_SCALE),0,1),fade=smooth(0,.08,p)*(1-smooth(.89,1,p));
+  return (Math.sin(p*Math.PI*3)*9+Math.sin(p*Math.PI*9)*3)*fade;
+}
+export function turnSections(length) {
+  const ratios=length>2000?[.09,.175,.265,.455,.515,.785,.85,.935]:[.15,.26,.47,.79,.9];
+  return ratios.map((p,i)=>({z:p*length*WORLD_SCALE,side:length<2000&&i===0?-1:i%2?-1:1,amplitude:length<2000&&i===0?12.5:10.5,width:length>2000?23:13}));
+}
+export function racingLine(z,length) {
+  let x=routeCenter(z,length);
+  for(const turn of turnSections(length))x+=turn.side*turn.amplitude*Math.exp(-Math.pow((z-turn.z)/turn.width,4));
+  return x;
+}
+export function jumpSections(length) {
+  const lava=(length>2000?[.232,.342,.399]:[.235,.405]).map((p,i)=>({z:p*length*WORLD_SCALE,halfWidth:i?4:2.8,slab:i>0,kind:'lava',x:racingLine(p*length*WORLD_SCALE,length)}));
+  const busZ=(5/7+.55/7)*length*WORLD_SCALE;
+  return [...lava,{z:busZ,halfWidth:4.5,slab:false,kind:'bus',x:racingLine(busZ,length)}];
+}
+export function groundHeight(x, z, length) {
+  const end=length*WORLD_SCALE,p=z/end,dx=x-routeCenter(z,length),edge=smooth(35,210,Math.abs(dx));
+  const base=18+(end-z)*.27;
+  const mountains=edge*(18+noise2(x*.014+12,z*.019)*44)+edge*edge*noise2(x*.07,z*.06)*12;
+  const dunes=(noise2(x*.046,z*.04)-.5)*3.2+(noise2(x*.14+10,z*.11)-.5)*.6;
+  const bank=Math.pow(Math.max(0,Math.min(Math.abs(dx),27)-7),2)*.10*smooth(4/7,4/7+.018,p)*(1-smooth(5/7-.018,5/7,p));
+  const lip=smooth(end-11,end,z)*3.5;
+  const craterR=Math.hypot((x-60)/40,(z-25)/78),bowl=-70*(1-smooth(.68,1.05,craterR))+4*Math.exp(-Math.pow((craterR-1.08)/.10,2));
+  return base+mountains+dunes+bank+lip+bowl;
+}
+export function lavaLine(z,lane=0,length=3600) { return routeCenter(z,length)+(lane===0?-23+Math.sin(z*.027)*5:24+Math.sin(z*.021+2)*5); }
+export function lavaWidth(z,length,lane=0) { const zone=zoneAt(z/WORLD_SCALE,length);return zone===2?(lane===0?8.5:6):zone===4?.7:lane===0?2.1:1.2; }
+export function onSlab(x,z,length) { return jumpSections(length).some(s=>s.slab&&Math.abs(z-s.z)<3.3&&Math.abs(x-s.x)<3.1); }
+export function isLava(x,z,length) {
+  if(onSlab(x,z,length))return false;
+  if(jumpSections(length).some(s=>s.kind==='lava'&&Math.abs(z-s.z)<s.halfWidth&&Math.abs(x-routeCenter(z,length))<40))return true;
+  return [0,1].some(l=>Math.abs(x-lavaLine(z,l,length))<lavaWidth(z,length,l));
+}
 export function formatDistance(n) { return Math.floor(n).toLocaleString('en-US'); }
 export function formatTime(seconds) { return `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`; }
 export const BOARDS = [{ name: 'The Original', color: '#be8d5d', unlock: 0 },{ name: 'Cinder', color: '#30343c', unlock: 1500 },{ name: 'Drifter', color: '#668e91', unlock: 5000 },{ name: 'Hotline', color: '#e96e42', unlock: 10000 },{ name: 'Afterglow', color: '#e7d9b6', unlock: 20000 }];

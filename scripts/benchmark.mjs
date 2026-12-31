@@ -1,0 +1,22 @@
+import { chromium } from '@playwright/test';
+import { mkdir, writeFile } from 'node:fs/promises';
+const url = process.argv[2] || 'http://127.0.0.1:5189';
+const label = process.argv[3] || 'baseline';
+await mkdir('artifacts', {recursive:true});
+const browser = await chromium.launch({channel:'chrome',headless:true});
+const page = await browser.newPage({viewport:{width:1920,height:1080}});
+const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
+await page.addInitScript(()=>{
+  window.benchFrames=[];window.benchLong=[];
+  new PerformanceObserver(list=>window.benchLong.push(...list.getEntries().map(e=>({at:e.startTime,ms:e.duration})))).observe({type:'longtask',buffered:true});
+  let prev;function measure(t){if(prev!==undefined)window.benchFrames.push(t-prev);prev=t;requestAnimationFrame(measure);}requestAnimationFrame(measure);
+});
+const start=Date.now();await page.goto(url);await page.waitForFunction(()=>window.__ASHFALL__?.ready,null,{timeout:30000});const coldMs=Date.now()-start;
+await page.screenshot({path:`artifacts/${label}-menu.png`});
+await page.locator('#play-button').click();await page.keyboard.down('ArrowUp');await page.waitForTimeout(9000);
+const first=await page.evaluate(()=>window.__ASHFALL__);await page.screenshot({path:`artifacts/${label}-ride.png`});
+await page.keyboard.up('ArrowUp');
+if(await page.locator('#pause-button').isVisible()&&!await page.locator('dialog[open]').count())await page.locator('#pause-button').click();
+const data=await page.evaluate(()=>({frames:window.benchFrames,longTasks:window.benchLong,state:window.__ASHFALL__,memory:performance.memory?{used:performance.memory.usedJSHeapSize,total:performance.memory.totalJSHeapSize}:null}));
+const frames=data.frames.filter(v=>v>0).sort((a,b)=>a-b);const result={coldMs,medianFrameMs:frames[Math.floor(frames.length*.5)],p95FrameMs:frames[Math.floor(frames.length*.95)],longTasks:data.longTasks,firstState:first,memory:data.memory,errors};
+console.log(JSON.stringify(result,null,2));await writeFile(`artifacts/${label}-metrics.json`,JSON.stringify(result,null,2));await browser.close();
