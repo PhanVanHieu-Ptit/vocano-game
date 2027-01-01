@@ -28,8 +28,8 @@ export class World{
     this.skyMaterial=this.sky.material;this.oceanMaterial=this.ocean.material;this.lavaMaterial=this.materials.lava;
     this.sunLight=new THREE.DirectionalLight(0xffc294,3.0);this.sunLight.castShadow=true;this.sunLight.shadow.mapSize.set(1536,1536);Object.assign(this.sunLight.shadow.camera,{left:-40,right:40,top:40,bottom:-40,near:1,far:300});this.sunLight.shadow.bias=-.00025;this.sunLight.shadow.normalBias=.07;
     scene.add(this.sunLight,this.sunLight.target);this.ambient=new THREE.HemisphereLight(0x90afdc,0x222a38,1.35);scene.add(this.ambient);
-    this.lavaLight=new THREE.PointLight(0xff5018,120,55,1.7);this.riderLight=new THREE.PointLight(0xb0cdf2,6,12,1.4);scene.add(this.lavaLight,this.riderLight);
-    scene.fog=new THREE.FogExp2(0x9c9eac,.00165);
+    this.lavaLight=new THREE.PointLight(0xff5018,120,55,1.7);this.riderLight=new THREE.PointLight(0xb0cdf2,16,18,1.3);scene.add(this.lavaLight,this.riderLight);
+    scene.fog=new THREE.FogExp2(0x687381,.00075);
     this.cloudPosition=new THREE.Vector3();this.plumePosition=new THREE.Vector3();this.ashPressure=0;this.time=0;
     this.makeParticles();this.makeBombPool();this.framesSinceStream=0;this.maxBuildMs=0;this.buildCount=0;
   }
@@ -85,6 +85,7 @@ export class World{
     if(midZone===3||zoneAt(start/WORLD_SCALE,this.length)===3)this.makeForestChunk(group,start,finish);
     if(midZone===4||zoneAt(start/WORLD_SCALE,this.length)===4)this.makeTubeChunk(group,start,finish);
     if(midZone===5||zoneAt(start/WORLD_SCALE,this.length)===5)this.makeVillageChunk(group,start,finish);
+    this.makeLineMarkers(group,start,finish);
     const chunk={start,finish,tiles,group,hazards:this.hazards.filter(h=>h.z>=start&&h.z<finish)};
     this.record.chunks.set(start,chunk);this.record.group.add(group);this.chunks=[...this.record.chunks.values()];this.buildCount++;
   }
@@ -93,6 +94,20 @@ export class World{
     for(let j=0;j<=rows;j++)for(let i=0;i<=cols;i++){const x=(i/cols-.5)*1050,z=-100+j/rows*(this.end+190);p.push(x,groundHeight(x,z,this.length)-3,z);}
     for(let j=0;j<rows;j++)for(let i=0;i<cols;i++){if(-100+(j+1)/rows*(this.end+190)>this.end)continue;const a=j*(cols+1)+i,b=a+cols+1;idx.push(a,b,a+1,b,b+1,a+1);}
     const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(p,3));geo.setIndex(idx);geo.computeVertexNormals();record.group.add(new THREE.Mesh(geo,this.materials.terrain));
+  }
+  makeLineMarkers(group,start,finish){
+    const poles=[],flags=[],paint=[];
+    for(const k of this.course.kickers){if(k.z<start||k.z>=finish)continue;
+      for(const side of [-1,1]){const x=k.x+side*3.8,y=groundHeight(x,k.z,this.length);poles.push({x,y:y+1.1,z:k.z,sx:.045,sy:2.2,sz:.045});flags.push({x:x+side*.37,y:y+1.75,z:k.z,sx:.72,sy:.48,sz:.035,rz:side*.1});}
+      for(let i=0;i<3;i++){const z=k.z-3.5-i*1.6;for(const side of [-1,1]){const x=k.x+side*.6;paint.push({x,y:groundHeight(x,z,this.length)+.035,z,sx:.09,sy:.025,sz:1.7,ry:side*.75,rx:.22});}}
+    }
+    // A pair of low pennants reads as a take-off point without fencing off the main line.
+    for(const j of this.course.jumps){if(j.kind!=='lava'||j.z<start||j.z>=finish)continue;
+      for(const side of [-1,1]){const x=j.x+side*6,z=j.z-j.halfWidth-5,y=groundHeight(x,z,this.length);poles.push({x,y:y+.9,z,sx:.04,sy:1.8,sz:.04});flags.push({x:x+side*.28,y:y+1.4,z,sx:.55,sy:.32,sz:.035});}
+    }
+    if(poles.length)group.add(instance(boxGeo,this.materials.steel,poles));
+    if(flags.length)group.add(instance(boxGeo,this.materials.flag,flags));
+    if(paint.length)group.add(instance(boxGeo,this.materials.flag,paint,false));
   }
   makeLavaStrip(group,start,finish,lane){
     const p=[],idx=[];
@@ -204,8 +219,9 @@ export class World{
     const pressure=1-smooth(8,70,z-ashZ);this.ashPressure=pressure;
     this.sunLight.position.set(p.x-90,p.y+95,p.z+130);this.sunLight.target.position.set(p.x,p.y,p.z+12);this.sunLight.intensity=this.daySun*(1-pressure*.7);this.ambient.intensity=this.dayAmbient*(1-pressure*.45);
     this.lavaLight.position.set(lavaLine(z,0,this.length),p.y+1,p.z+3);this.riderLight.position.set(p.x-2,p.y+3,p.z-3);
-    this.cloudPosition.set(routeCenter(ashZ,this.length),groundHeight(0,ashZ,this.length)+40,ashZ-this.origin-57);
-    this.plumePosition.set(61,this.record.lakeY+63,25-this.origin);
+    this.cloudPosition.set(routeCenter(ashZ,this.length),groundHeight(0,ashZ,this.length)+18,ashZ-this.origin-70);
+    // Keep the eruption plume anchored to the crater lake.
+    this.plumePosition.set(61,this.record.lakeY+45,25-this.origin);
     this.embers.position.set(p.x,p.y,p.z);this.embers.rotation.y=time*.015;
     for(let i=0;i<this.dustCount;i++){const o=i*3;if(this.dustLife[i]>0){this.dustLife[i]-=dt;for(let a=0;a<3;a++)this.dustPositions[o+a]+=this.dustVelocity[o+a]*dt;}else this.dustPositions[o+1]=-10000;}this.dust.geometry.attributes.position.needsUpdate=true;
     if(this.framesSinceStream++%12===0)this.ensure(z);
@@ -218,7 +234,7 @@ export class World{
       if(t>=1&&bomb.phase==='fall'){bomb.phase='impact';bomb.hit=true;this.ramps.push({x:bomb.x,z:bomb.z,used:false});if(this.ramps.length>6)this.ramps.shift();}
     }
   }
-  setTime(index){const night=index===1?.5:index===2?1:0;this.sky.material.uniforms.uNight.value=night;this.ocean.material.uniforms.uNight.value=night;this.daySun=2.6-night*2.25;this.dayAmbient=1.35-night*.65;this.scene.fog.color.set(index===0?0x9095a2:index===1?0x5e7694:0x202b43);}
+  setTime(index){const night=index===1?.5:index===2?1:0;this.sky.material.uniforms.uNight.value=night;this.ocean.material.uniforms.uNight.value=night;this.daySun=3.1-night*2.7;this.dayAmbient=1.65-night*.85;this.scene.fog.color.set(index===0?0x69727e:index===1?0x4e6480:0x202b43);}
   shiftOrigin(amount){this.origin+=amount;this.root.position.z-=amount;for(let i=2;i<this.dustPositions.length;i+=3)this.dustPositions[i]-=amount;for(let i=2;i<this.trackPositions.length;i+=3)this.trackPositions[i]-=amount;this.tracks.geometry.attributes.position.needsUpdate=true;if(this.lastTrack)this.lastTrack.z-=amount;}
   resetEffects(){this.origin=0;this.root.position.z=0;this.dustLife.fill(0);this.trackPositions.fill(0);this.tracks.geometry.attributes.position.needsUpdate=true;this.trackIndex=0;this.lastTrack=null;this.ramps=[];this.nextBomb=2;for(const b of this.bombs)b.phase='idle';for(const slab of this.slabs){slab.position.copy(slab.userData.home);slab.rotation.set(0,0,0);}}
 }

@@ -1,6 +1,7 @@
 import {test,expect} from '@playwright/test';
 import {mkdir} from 'node:fs/promises';
 import {TestRider} from '../../scripts/driver.mjs';
+import {makeCourse} from '../../src/course.js';
 
 const errors=new WeakMap();
 test.beforeEach(async({page})=>{
@@ -18,21 +19,46 @@ test('menu, lazy audio, charged jumps, pause, saved progress and instant restart
   await page.getByRole('button',{name:'How to play'}).click();await expect(page.locator('#help-dialog')).toBeVisible();await page.getByRole('button',{name:'Got it. Let’s ride.'}).click();
   const musicResponse=page.waitForResponse(r=>r.url().endsWith('ashfall-score.mp3'));await page.getByRole('button',{name:'Turn sound on'}).click();expect((await musicResponse).status()).toBe(200);
   await page.locator('#play-button').click();await page.waitForFunction(()=>window.__ASHFALL__.mode==='playing');await page.keyboard.press('Space');await page.waitForFunction(()=>!window.__ASHFALL__.grounded&&window.__ASHFALL__.verticalSpeed>1);await page.waitForFunction(()=>window.__ASHFALL__.grounded);await page.keyboard.press('KeyR');await page.keyboard.down('ArrowUp');await page.waitForFunction(()=>window.__ASHFALL__.routeDistance>70);
-  await page.keyboard.down('KeyD');await page.waitForTimeout(300);await page.keyboard.up('KeyD');expect((await state(page)).position.x).toBeLessThan(-1);
+  await page.keyboard.down('KeyD');await page.waitForTimeout(400);await page.keyboard.up('KeyD');expect((await state(page)).position.x).toBeLessThan(-1);
   await page.keyboard.down('Space');await page.waitForTimeout(450);await page.keyboard.up('Space');await page.waitForFunction(()=>!window.__ASHFALL__.grounded&&window.__ASHFALL__.verticalSpeed>1);await page.waitForFunction(()=>window.__ASHFALL__.grounded);await expect(page.locator('#trick-message')).toContainText('CLEAN LANDING');
   await page.keyboard.press('KeyP');const before=await state(page);await expect(page.locator('#pause-dialog')).toBeVisible();await page.waitForTimeout(250);expect((await state(page)).routeDistance).toBe(before.routeDistance);
   await page.getByRole('button',{name:'Keep riding'}).click();await page.keyboard.press('KeyR');await page.waitForFunction(()=>window.__ASHFALL__.mode==='playing'&&window.__ASHFALL__.routeDistance<30);expect((await state(page)).timings.restartMs).toBeLessThan(1000);
   await page.getByRole('button',{name:'Pause game'}).click();await page.getByRole('button',{name:'Back to the mountain',exact:true}).click();await page.reload();await page.waitForFunction(()=>window.__ASHFALL__?.ready);await expect(page.getByRole('button',{name:'Turn sound off'})).toBeVisible();await expect(page.locator('#best-score')).not.toHaveText('—');
 });
 
-test('holding straight fails and repeated ragdoll cleanup safely restores the rider',async({page})=>{
-  await ready(page);await page.locator('#play-button').click();
-  for(let attempt=0;attempt<3;attempt++){
-    await page.keyboard.down('ArrowUp');await page.waitForFunction(()=>window.__ASHFALL__.mode==='falling',null,{timeout:15000});await page.keyboard.up('ArrowUp');const failed=await state(page);expect(failed.routeDistance).toBeLessThan(600);expect(failed.reason).toContain('blocked');
-    if(attempt===0)await page.screenshot({path:'artifacts/ragdoll-fall.png'});
-    if(attempt%2){await page.waitForFunction(()=>window.__ASHFALL__.mode==='result');await page.locator('#retry-button').click();}else await page.keyboard.press('KeyR');
-    await page.waitForFunction(()=>window.__ASHFALL__.mode==='playing'&&window.__ASHFALL__.routeDistance<25);expect((await state(page)).timings.restartMs).toBeLessThan(1000);
-  }
+test('held tricks auto-align before touchdown and rough landings keep the ride going',async({page})=>{
+  await ready(page);await page.locator('#play-button').click();await page.keyboard.down('Space');await page.waitForTimeout(500);await page.keyboard.up('Space');
+  await page.waitForFunction(()=>!window.__ASHFALL__.grounded);await page.keyboard.down('KeyG');await page.keyboard.down('KeyW');await page.keyboard.down('KeyA');await page.waitForTimeout(650);await page.keyboard.up('KeyA');
+  await page.waitForFunction(()=>window.__ASHFALL__.grounded&&window.__ASHFALL__.landings>0,null,{timeout:6000});await page.keyboard.up('KeyG');await page.keyboard.up('KeyW');
+  const s=await state(page);expect(s.mode).toBe('playing');expect(s.landings).toBeGreaterThan(0);expect(Math.abs(s.flip%(Math.PI*2))).toBeLessThan(.65);await page.screenshot({path:'artifacts/flow-trick-landing.png'});
+});
+
+test('an actual rock impact scrapes and costs speed instead of ending a Flow run',async({page})=>{
+  await ready(page);await page.locator('[data-route="rush"]').click();await page.waitForFunction(()=>window.__ASHFALL__.ready);await page.locator('#play-button').click();await page.waitForFunction(()=>window.__ASHFALL__.mode==='playing');
+  const target=makeCourse(1100).hazards.find(h=>h.id==='gate-0-1');let held='',scraped;
+  const deadline=Date.now()+9000;
+  while(Date.now()<deadline){const s=await state(page);if(s.scrapes){scraped=s;break;}expect(s.mode).toBe('playing');const error=target.x-s.position.x,want=error> .5?'KeyA':error< -.5?'KeyD':'';if(want!==held){if(held)await page.keyboard.up(held);if(want)await page.keyboard.down(want);held=want;}await page.waitForTimeout(65);}
+  if(held)await page.keyboard.up(held);expect(scraped).toBeTruthy();expect(scraped.mode).toBe('playing');expect(scraped.multiplier).toBe(1);expect(scraped.speed).toBeLessThan(20);await page.waitForTimeout(600);expect((await state(page)).mode).toBe('playing');await page.screenshot({path:'artifacts/flow-scrape-recovery.png'});
+});
+
+test('a novice can ride beyond the old first wall and cool off brief lava exposure',async({page})=>{
+  await ready(page);await page.locator('#play-button').click();await page.keyboard.down('ArrowUp');
+  await page.waitForFunction(()=>window.__ASHFALL__.routeDistance>1000,null,{timeout:25000});
+  const s=await state(page);expect(s.mode).toBe('playing');expect(s.rideStyle).toBe('flow');expect(s.goals[0].value).toBeGreaterThan(0);expect(s.checkpoint.zone).toBeGreaterThanOrEqual(1);expect(s.burn).toBeLessThan(1);
+  await page.screenshot({path:'artifacts/flow-open-slope.png'});
+});
+
+test('falls offer an area checkpoint in Flow, repeated continues do not duplicate earned distance',async({page})=>{
+  await ready(page);await page.locator('[data-route="rush"]').click();await page.waitForFunction(()=>window.__ASHFALL__.ready);await page.locator('#play-button').click();await page.keyboard.down('ArrowUp');
+  await page.waitForFunction(()=>window.__ASHFALL__.zone>=2,null,{timeout:15000});await page.keyboard.up('ArrowUp');
+  // Braking lets the independently advancing cloud catch us, using real inputs.
+  await page.keyboard.down('ArrowDown');await page.waitForFunction(()=>window.__ASHFALL__.mode==='result',null,{timeout:25000});await page.keyboard.up('ArrowDown');
+  const failed=await state(page),savedBefore=await page.evaluate(()=>JSON.parse(localStorage.getItem('ashfall-v1')).totalDistance);
+  await expect(page.locator('#continue-button')).toBeVisible();await page.locator('#continue-button').click();await page.waitForFunction(()=>window.__ASHFALL__.mode==='playing');
+  const resumed=await state(page);expect(resumed.routeDistance).toBeLessThan(failed.routeDistance);expect(resumed.zone).toBe(failed.checkpoint.zone);expect(resumed.ashGap).toBeGreaterThan(250);expect(resumed.burn).toBe(0);
+  await page.waitForTimeout(200);await page.getByRole('button',{name:'Pause game'}).click();await page.getByRole('button',{name:'Back to the mountain',exact:true}).click();
+  const savedAfter=await page.evaluate(()=>JSON.parse(localStorage.getItem('ashfall-v1')).totalDistance);expect(savedAfter).toBeLessThanOrEqual(savedBefore+20);
+  await page.locator('[data-style="eruption"]').click();await page.locator('#play-button').click();expect((await state(page)).rideStyle).toBe('eruption');await page.keyboard.down('ArrowDown');await page.waitForFunction(()=>window.__ASHFALL__.mode==='result',null,{timeout:20000});await expect(page.locator('#continue-button')).toBeHidden();await page.locator('#retry-button').click();await page.waitForFunction(()=>window.__ASHFALL__.mode==='playing'&&window.__ASHFALL__.routeDistance<25);
 });
 
 async function skilledRescue(page,route){
@@ -70,7 +96,7 @@ test('portrait and landscape use real touch events and only local assets',async(
 
 test('gamepad disconnect preserves held keys and Start pauses and resumes',async({page})=>{
   await page.addInitScript(()=>{window.testGamepad={connected:true,axes:[0,0,0,0],buttons:Array.from({length:17},()=>({pressed:false,value:0,touched:false}))};Object.defineProperty(navigator,'getGamepads',{value:()=>window.testGamepad?[window.testGamepad]:[]});});
-  await ready(page);await page.evaluate(()=>window.testGamepad.buttons[0].pressed=true);await page.waitForFunction(()=>window.__ASHFALL__.mode==='playing');await page.evaluate(()=>{window.testGamepad.buttons[0].pressed=false;window.testGamepad.axes[0]=.9;});await page.waitForTimeout(350);expect((await state(page)).position.x).toBeLessThan(-1);
+  await ready(page);await page.evaluate(()=>window.testGamepad.buttons[0].pressed=true);await page.waitForFunction(()=>window.__ASHFALL__.mode==='playing');await page.evaluate(()=>{window.testGamepad.buttons[0].pressed=false;window.testGamepad.axes[0]=.9;});await page.waitForFunction(()=>window.__ASHFALL__.position.x< -1,null,{timeout:1500});
   await page.evaluate(()=>window.testGamepad.buttons[9].pressed=true);await expect(page.locator('#pause-dialog')).toBeVisible();await page.evaluate(()=>window.testGamepad.buttons[9].pressed=false);await page.waitForTimeout(70);await page.evaluate(()=>window.testGamepad.buttons[9].pressed=true);await page.waitForFunction(()=>window.__ASHFALL__.mode==='playing');await page.evaluate(()=>window.testGamepad.buttons[9].pressed=false);
   await page.keyboard.down('KeyA');await page.evaluate(()=>window.testGamepad=null);const before=(await state(page)).position.x;await page.waitForTimeout(400);expect((await state(page)).position.x).toBeGreaterThan(before);await page.keyboard.up('KeyA');
 });

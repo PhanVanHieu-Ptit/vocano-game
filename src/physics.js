@@ -65,6 +65,7 @@ export class Physics{
     const sy=Math.sin(yaw*.5),cy=Math.cos(yaw*.5),sx=Math.sin(pitch*.5),cx=Math.cos(pitch*.5);this.quat.Set(sx*cy,cx*sy,-sx*sy,cx*cy);this.bi.SetRotation(this.body.GetID(),this.quat,this.J.EActivation_Activate);
   }
   setVelocity(x,y,z){this.vel.Set(x,y,z);this.bi.SetLinearVelocity(this.body.GetID(),this.vel);}
+  place(x,y,z){this.pos.Set(x,y+this.radius,z);this.bi.SetPosition(this.body.GetID(),this.pos,this.J.EActivation_Activate);}
   read(out){this.bi.GetPositionAndRotation(this.body.GetID(),this.pos,this.quat);this.bi.GetLinearAndAngularVelocity(this.body.GetID(),this.vel,this.angular);out.set(this.pos.GetX(),this.pos.GetY()-this.radius,this.pos.GetZ());return {x:this.vel.GetX(),y:this.vel.GetY(),z:this.vel.GetZ()};}
   step(dt){
     for(const item of this.record.slabs){

@@ -25,10 +25,11 @@ Deploy the generated `dist/` folder to a static host. Relative asset paths suppo
 ## The ride
 
 - **3.6 km full descent** and **1.1 km rush** routes, with crater rim, bomb fields, lava channels, white forest, turquoise tube, abandoned village, and coastal launch.
-- Rock gardens with alternating gaps, targeted lava bombs, transverse lava fissures, floating basalt, forest obstacles, a physical half-pipe floor, village roofs, and the bus. Holding straight into the first rock garden ends the run.
-- Gravity-driven speed, speed loss under hard carving, charged jumps, deliberate spins and flips, grabs, landing alignment, near misses, and village rail grinds. Tricks and near misses multiply the distance score.
+- An open main line with broken rock clusters and optional basalt kickers, marked by orange pennants and take-off chevrons. Targeted lava bombs, transverse lava fissures, floating basalt, forest obstacles, tube banks, roofs and the village bus create side-line choices.
+- **Flow** is the default: softer carving, automatic landing alignment, recoverable scrapes and area checkpoints. **Eruption** has faster ash, less landing assistance and fatal fast head-on impacts. Edges and bomb shockwaves cost speed and the combo, instead of ending a ride. Spins and flips require Grab, so tucking in the air never starts an accidental flip.
 - An independently advancing ash volume, ray-marched at half resolution and composited using scene depth, with internal lightning. The light turns brown as the front approaches. Being engulfed gives you two seconds to escape.
-- Heat boost refills near lava and on rails. Contact with lava starts a three-second board burn. Jump the fissures or land on basalt slabs.
+- Heat boost refills near lava and on rails. Three seconds of accumulated lava exposure burns through the board. Getting off lava cools it; boost cools it faster. Jumping and floating slabs preserve speed and heat.
+- Each island offers three goals: 12 seconds without scraping, two landed jumps, and 800 style points. Goals award points and heat; three completed goals earn Gold. Near misses, grabs and rail grinds build the distance multiplier. Your best medal and separate Flow/Eruption scores persist locally. A checkpoint restores the saved score and goals, and replaying distance does not duplicate lifetime unlock progress.
 - Jolt-driven falls with separate board and connected rider parts. The floating slabs are dynamic bodies supported by restoring forces, so landing off-centre tips them.
 - A final ship landing, a slide over the deck toward the catch cable, a camera turn, and a steam transition into the next island with distance and score carried forward. The rescue no longer opens an end-of-run dialog.
 - Five boards, four suit colours, and three lighting presets, unlocked through total distance and saved with route records in this browser.
@@ -45,7 +46,7 @@ Deploy the generated `dist/` folder to a static host. Relative asset paths suppo
 | Jump | Hold Space, release | Hold A / cross, release | Hold ↗, release |
 | Boost | Shift | B / circle | BOOST |
 | Spin in air | G + A / D | X / square + horizontal stick | GRAB + ← / → |
-| Flip in air | W / S | Left stick vertical | GRAB + TUCK / BRAKE |
+| Flip in air | G + W / S | X / square + left stick vertical | GRAB + TUCK / BRAKE |
 | Grab | G | X / square | GRAB |
 | Look back | Q | Left bumper | LOOK |
 | Pause / resume | P or Escape | Start / menu | Ⅱ / Keep riding |
@@ -61,7 +62,7 @@ The rider is a procedural articulated model with cloth and worn-knee detail, a r
 
 Terrain, drifting lava crust, ocean reflection, sky, and volumetric ash use custom shaders. A low warm sun casts real object shadows against blue ambient light; nearby lava adds local warm light. The ash pass ray-marches a 3D noise volume into a half-resolution target and respects the scene depth before compositing. Terrain and island silhouettes use height-based surfaces rather than repeated cones.
 
-The attachment contains the design brief, without the original game source, models, or reference frames. This implementation uses its own procedural assets. Anatomical joint limits, detailed full-body cave-ceiling collisions, a true volumetric sunlight shadow, heat-distortion refraction, fully simulated winch payout, and wordless vocal layers in the score remain incomplete. The tube bank has heightfield collision, while the overhead cave remains scenery. Floating slabs use spring-supported buoyancy rather than a fluid solver. The next island reuses the authored route; this is a continuous score journey rather than a new island generator. Physical phone latency and the brief’s 2 cm contact tolerance are not certified. Measured desktop results and their limitations are documented in [PERFORMANCE.md](PERFORMANCE.md).
+The attachment contains the design brief, without the original game source, models, or reference frames. This implementation uses its own procedural assets. The supplied X link was retried in the browser during this revision but returned an HTTP error; visual fidelity to that video has not been verified. Anatomical joint limits, detailed full-body cave-ceiling collisions, a true volumetric sunlight shadow, heat-distortion refraction, fully simulated winch payout, and wordless vocal layers in the score remain incomplete. The tube bank has heightfield collision, while the overhead cave remains scenery. Floating slabs use spring-supported buoyancy rather than a fluid solver. The next island reuses the authored route; this is a continuous score journey rather than a new island generator. Physical phone latency and the brief’s 2 cm contact tolerance are not certified. Measured desktop results and their limitations are documented in [PERFORMANCE.md](PERFORMANCE.md).
 
 ## Verification
 
@@ -75,7 +76,7 @@ node scripts/soak.mjs 600
 
 The browser suite uses installed Google Chrome via Playwright. If Chrome is unavailable, install a Playwright Chromium build and remove `channel: 'chrome'` from `playwright.config.js`.
 
-Tests cover terrain continuity, stage boundaries, lava and slab classification, obstacle footprint and jump clearance, traversable rock-garden gaps, save validation, failure when holding straight, repeated ragdoll cleanup, skilled rescues on both routes, coordinate shifts, automatic island continuation, charged jumps, pause and restart, gear locks, lazy music loading, browser persistence, real emulated touch events in portrait/landscape, gamepad disconnection, and absence of third-party asset requests. The driving helper sends normal keyboard events; it does not teleport the rider or bypass collisions. Screenshots and machine-specific benchmark data are written to the ignored `artifacts/` directory.
+Tests cover terrain continuity, stage boundaries, lava and slab classification, obstacle footprint and jump clearance, open main lines and optional kicker clearance, save validation, recoverable impact rules, lava cooling, novice survival beyond the old first blocker, checkpoint continuation without duplicate unlock distance, skilled rescues on both routes, coordinate shifts, automatic island continuation, charged jumps, pause and restart, gear locks, lazy music loading, browser persistence, real emulated touch events in portrait/landscape, gamepad disconnection, and absence of third-party asset requests. The driving helper sends normal keyboard events; it does not teleport the rider or bypass collisions. Screenshots and machine-specific benchmark data are written to the ignored `artifacts/` directory.
 
 ## Source map
 
@@ -83,7 +84,8 @@ Tests cover terrain continuity, stage boundaries, lava and slab classification, 
 - `src/world.js` — streamed terrain sections, instanced scenery, hazards, and particle pools.
 - `src/materials.js` — terrain, lava, sky, water, rock and island surfaces.
 - `src/ash-pass.js` — half-resolution volumetric ash and depth compositing.
-- `src/course.js` — authored obstacle layout and collision footprint tests.
+- `src/course.js` — open main line, optional kickers, obstacle layout and collision footprint tests.
+- `src/ride-rules.js` — Flow/Eruption tuning, recoverable impacts, cooling, landing quality and goals.
 - `src/physics.js` — Jolt heightfields, collider cache, floating slabs, board and ragdolls.
 - `src/rider.js` — articulated rider, board, contact shadow, and poses.
 - `src/input.js` — independent keyboard, touch, and gamepad state.

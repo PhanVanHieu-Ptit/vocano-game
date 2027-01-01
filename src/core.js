@@ -29,6 +29,14 @@ export function jumpSections(length) {
   const busZ=(5/7+.55/7)*length*WORLD_SCALE;
   return [...lava,{z:busZ,halfWidth:4.5,slab:false,kind:'bus',x:racingLine(busZ,length)}];
 }
+const kickerCache=new Map();
+export function kickerSections(length){
+  if(kickerCache.has(length))return kickerCache.get(length);
+  const sections=(length>2000?[.045,.14,.30,.60,.89]:[.075,.31,.62]).map((p,i)=>{
+    const z=p*length*WORLD_SCALE;return {id:`kicker-${i}`,z,x:routeCenter(z,length)+(i%2?-1:1)*7,width:3.5};
+  });
+  kickerCache.set(length,sections);return sections;
+}
 export function groundHeight(x, z, length) {
   const end=length*WORLD_SCALE,p=z/end,dx=x-routeCenter(z,length),edge=smooth(35,210,Math.abs(dx));
   const base=18+(end-z)*.27;
@@ -37,7 +45,8 @@ export function groundHeight(x, z, length) {
   const bank=Math.pow(Math.max(0,Math.min(Math.abs(dx),27)-7),2)*.10*smooth(4/7,4/7+.018,p)*(1-smooth(5/7-.018,5/7,p));
   const lip=smooth(end-11,end,z)*3.5;
   const craterR=Math.hypot((x-60)/40,(z-25)/78),bowl=-70*(1-smooth(.68,1.05,craterR))+4*Math.exp(-Math.pow((craterR-1.08)/.10,2));
-  return base+mountains+dunes+bank+lip+bowl;
+  let kick=0;for(const k of kickerSections(length))if(Math.abs(z-k.z)<7&&Math.abs(x-k.x)<5)kick+=1.6*smooth(k.z-7,k.z,z)*(1-smooth(k.z,k.z+1.5,z))*(1-smooth(2.8,5,Math.abs(x-k.x)));
+  return base+mountains+dunes+bank+lip+bowl+kick;
 }
 export function lavaLine(z,lane=0,length=3600) { return routeCenter(z,length)+(lane===0?-23+Math.sin(z*.027)*5:24+Math.sin(z*.021+2)*5); }
 export function lavaWidth(z,length,lane=0) { const zone=zoneAt(z/WORLD_SCALE,length);return zone===2?(lane===0?8.5:6):zone===4?.7:lane===0?2.1:1.2; }
@@ -52,11 +61,13 @@ export function formatTime(seconds) { return `${Math.floor(seconds / 60)}:${Stri
 export const BOARDS = [{ name: 'The Original', color: '#be8d5d', unlock: 0 },{ name: 'Cinder', color: '#30343c', unlock: 1500 },{ name: 'Drifter', color: '#668e91', unlock: 5000 },{ name: 'Hotline', color: '#e96e42', unlock: 10000 },{ name: 'Afterglow', color: '#e7d9b6', unlock: 20000 }];
 export const SUITS = [{ name: 'Rescue orange', color: '#ed7135', unlock: 0 },{ name: 'Glacier', color: '#b9d5d6', unlock: 2500 },{ name: 'Ash black', color: '#434a50', unlock: 8000 },{ name: 'Sulphur', color: '#d6b74b', unlock: 15000 }];
 export const TIMES = [{ name: 'Golden hour', unlock: 0 },{ name: 'Blue hour', unlock: 6000 },{ name: 'Nightfall', unlock: 12000 }];
-export const defaultSave = () => ({ totalDistance: 0, best: { full: 0, rush: 0 }, board: 0, suit: 0, time: 0, sound: false });
+export const defaultSave = () => ({ totalDistance: 0, best: { full: 0, rush: 0 }, records:{flow:{full:0,rush:0},eruption:{full:0,rush:0}},medals:{full:0,rush:0},board: 0, suit: 0, time: 0, sound: false });
 export function sanitizeSave(data) {
   const save = defaultSave(); if (!data || typeof data !== 'object') return save;
   if (Number.isFinite(data.totalDistance)) save.totalDistance = Math.max(0, data.totalDistance);
   for (const r of ['full','rush']) if (Number.isFinite(data.best?.[r])) save.best[r] = Math.max(0, data.best[r]);
+  for(const style of ['flow','eruption'])for(const r of ['full','rush']){const n=data.records?.[style]?.[r]??(style==='flow'?save.best[r]:0);if(Number.isFinite(n))save.records[style][r]=Math.max(0,n);}
+  for(const r of ['full','rush'])if(Number.isInteger(data.medals?.[r]))save.medals[r]=clamp(data.medals[r],0,3);
   for (const [key, choices] of [['board',BOARDS],['suit',SUITS],['time',TIMES]]) if (Number.isInteger(data[key]) && choices[data[key]]?.unlock <= save.totalDistance) save[key] = data[key];
   save.sound = data.sound === true; return save;
 }

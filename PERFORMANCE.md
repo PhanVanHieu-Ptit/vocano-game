@@ -2,7 +2,7 @@
 
 Measured locally on 30 December 2026 using headless Google Chrome on macOS. These numbers describe this test machine, not every browser or phone.
 
-## Ten-minute run
+## Earlier ten-minute run (before the Flow revision)
 
 `node scripts/soak.mjs 600` drove the full route at 1920 × 1080 with sound enabled, using normal keyboard events for steering, charged jumps and heat boost. The run lasted **600.042 seconds**. Pixel ratio remained **1.0**, so adaptive resolution did not reduce the 1080p render size.
 
@@ -24,12 +24,18 @@ The run had two startup long tasks, 59 ms and 128 ms. Those occurred while prepa
 
 Raw observations are saved locally in the ignored `artifacts/soak-10min.json` and `artifacts/soak-summary.json` files. Final follow-up fixes preserve held controls through rescue, buffer short jump releases, correct camera following, allow the live scene to appear before physics is ready, and adjust the first Rush gap. The rendering passes, volume target size, cache bounds, and full-route geometry budget remain the same as the long run.
 
-## Difficulty and route checks
+## Earlier difficulty and route checks (superseded by Flow)
 
 - Holding tuck without steering fails at the first rock garden, around 311 m in the measured attempt. The earlier prototype could finish by holding tuck down the empty centre.
 - A driving helper using steering, jumps and boost completed all seven stages on the full route and Rush, landed on the ship, and continued automatically to the next island.
 - Four alternating keyboard / dialog restarts after ragdoll falls completed without runtime errors. The measured simulation-reset work was approximately 0.3–1.1 ms. This is CPU reset work, not a hardware latency measurement.
 - Route changes cache their terrain and collision data. Repeated changes are checked against a one-second ceiling in the browser suite.
+
+## Current Flow revision
+
+The old first rock wall and instant failure on every collision have been removed. The default Flow ride has an open main line, optional pennant-marked kickers, automatic landing alignment, recoverable scrapes, accumulated lava heat that cools after escape, and an area checkpoint. Eruption remains a separate option with faster ash and fatal fast head-on impacts. Three per-island goals award Bronze/Silver/Gold; medals and separate style records are saved locally.
+
+The earlier ten-minute observations above are retained as historical measurements, not claimed as a ten-minute certification of the revised terrain shader and game rules. The revised build passes 12 logic checks and all 12 browser scenarios: deliberate held tricks, a real rock scrape, a novice passing the former first wall, cooling after brief lava exposure, checkpoint continuation without duplicate distance, both seven-stage rescues, instant restart, save/audio, touch layouts, gamepad disconnection, cached routes and slow physics loading. The final checkpoint scenario was rerun successfully after deleting a temporary diagnostic HTML page caused Vite to reload the development tab during its first attempt. Production build validation also succeeds. A separate nine-second 1920 × 1080 static-build sample, with sound off and pixel ratio 1.0, measured a 16.8 ms P95 frame interval, 252 ms navigation-to-ready and no runtime errors. This is an unthrottled localhost sample, not another ten-minute soak or a cold-network guarantee. Its raw output is `artifacts/flow-final-metrics.json`.
 
 ## What changed
 
