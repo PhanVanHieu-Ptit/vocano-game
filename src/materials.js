@@ -7,7 +7,7 @@ float noise21(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.-2.*f);return mix
 float fbm(vec2 p){return noise21(p)*.55+noise21(p*2.03+7.)*.28+noise21(p*4.07+19.)*.13;}`;
 
 export function makeMaterials(){
-  const terrain=new THREE.MeshStandardMaterial({color:0x303640,roughness:.96,metalness:.045});
+  const terrain=new THREE.MeshStandardMaterial({color:0x383e48,roughness:.92,metalness:.055});
   terrain.onBeforeCompile=shader=>{
     shader.vertexShader='varying vec3 vAsh;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvAsh=position;');
     shader.fragmentShader='varying vec3 vAsh;\n'+noiseGLSL+'\n'+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
@@ -15,7 +15,11 @@ export function makeMaterials(){
       diffuseColor.rgb*=.62+broad*.60+fine*.20+rills*.025;
       diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.88,.81,1.08),smoothstep(.38,.73,broad)*.35);
       float grain=hash21(floor(vAsh.xz*48.));float aa=1.-smoothstep(.3,1.8,max(fwidth(vAsh.x*48.),fwidth(vAsh.z*48.)));
-      diffuseColor.rgb+=(pow(grain,100.)*.075)*aa;`);
+      diffuseColor.rgb+=(pow(grain,100.)*.018)*aa;`);
+    shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
+      float relief=fbm(vAsh.xz*1.8)*.023+noise21(vAsh.xz*12.)*.002;
+      vec3 surfX=dFdx(-vViewPosition),surfY=dFdy(-vViewPosition);vec3 r1=cross(surfY,normal),r2=cross(normal,surfX);float det=dot(surfX,r1);
+      normal=normalize(abs(det)*normal-sign(det)*(dFdx(relief)*r1+dFdy(relief)*r2));`);
   };
   const basalt=new THREE.MeshStandardMaterial({color:0x252832,roughness:.93,metalness:.08});
   const pale=new THREE.MeshStandardMaterial({color:0xa5aaa8,roughness:.94});
@@ -35,7 +39,8 @@ export function makeMaterials(){
     vec3 col=mix(crust,vec3(4.8,.53,.018)*( .82+.18*sin(p.y+uTime)),vein);
     gl_FragColor=vec4(col,1.);}`});
   const tube=new THREE.MeshStandardMaterial({color:0x163b40,emissive:0x052427,emissiveIntensity:.7,roughness:.64,metalness:.15,side:THREE.DoubleSide});
-  return {terrain,basalt,pale,steel,wall,roof,glass,ember,glow,lava,tube};
+  const flag=new THREE.MeshStandardMaterial({color:0xf48a43,emissive:0x6e2810,emissiveIntensity:.22,roughness:.8,side:THREE.DoubleSide});
+  return {terrain,basalt,pale,steel,wall,roof,glass,ember,glow,lava,tube,flag};
 }
 
 export function rockGeometry(seed=0){

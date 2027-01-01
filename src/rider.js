@@ -20,7 +20,7 @@ export class Rider{
     const geo=new THREE.ExtrudeGeometry(shape,{depth:.045,bevelEnabled:true,bevelSize:.017,bevelThickness:.015,bevelSegments:2,curveSegments:12});geo.rotateX(Math.PI/2);const boardPositions=geo.attributes.position,boardUV=geo.attributes.uv;for(let i=0;i<boardPositions.count;i++)boardUV.setXY(i,(boardPositions.getX(i)+.26)/.52,(boardPositions.getZ(i)+1.12)/2.28);boardUV.needsUpdate=true;this.boardSkin=mesh(geo,this.wood,this.board,0,.055,0);const base=mesh(geo,this.steel,this.board,0,.012,0);base.scale.set(1.025,.65,1.01);
     for(const side of [-1,1])for(const z of [-.52,.48]){const bolt=mesh(new THREE.CylinderGeometry(.017,.017,.012,8),this.steel,this.board,side*.14,.073,z);bolt.rotation.y=.4;}
     this.boots=[];for(const side of [-1,1]){const boot=new THREE.Group();boot.position.set(side*.06,.18,side*.47);boot.rotation.y=.78;this.pose.add(boot);mesh(new RoundedBoxGeometry(.18,.22,.31,2,.025),this.dark,boot,0,.015,0);mesh(new RoundedBoxGeometry(.19,.045,.32,2,.01),this.steel,boot,0,-.095,0);for(let i=0;i<2;i++)mesh(new THREE.BoxGeometry(.18,.035,.045),this.steel,boot,0,.11,-.055+i*.10);this.boots.push(boot);}
-    this.hips=mesh(new THREE.SphereGeometry(1,20,12),this.orange,this.pose);this.hips.scale.set(.235,.16,.19);
+    this.hips=mesh(new THREE.SphereGeometry(1,20,12),this.orange,this.pose);this.hips.scale.set(.205,.135,.16);
     this.torso=new THREE.Group();this.pose.add(this.torso);this.jacket=this.torso;
     const points=[[-.04,.185],[.02,.205],[.13,.185],[.30,.215],[.38,.235],[.44,.20],[.47,.135]].map(([y,r])=>new THREE.Vector2(r,y));const jacket=mesh(new THREE.LatheGeometry(points,24),this.orange,this.torso,0,0,0);jacket.scale.z=.73;
     mesh(new RoundedBoxGeometry(.37,.035,.31,1,.01),this.dark,this.torso,0,.015,0);
