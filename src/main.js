@@ -10,6 +10,8 @@ import {AshPass} from './ash-pass.js';
 import {Input} from './input.js';
 import {AudioWorld} from './audio.js';
 import {hitsHazard} from './course.js';
+import {Sparks} from './sparks.js';
+import {challengeAt,challengeValue,riderTitle,distancePoints} from './challenges.js';
 import {STYLES,impactResponse,landingQuality,updateBurn,rideGoals,medalFor} from './ride-rules.js';
 import {WORLD_SCALE,ROUTES,ZONES,BOARDS,SUITS,TIMES,clamp,damp,smooth,groundHeight,lavaLine,lavaWidth,isLava,zoneAt,routeCenter,racingLine,loadSave,writeSave,formatDistance,formatTime} from './core.js';
 
@@ -22,6 +24,7 @@ let speed=9,steer=0,grounded=true,charge=0,heat=.35,ashZ=-48,engulfed=0,burn=0,s
 let worldTime=0,lastTime=0,accumulator=0,currentZone=-1,messageUntil=0,trickUntil=0,runSaved=0,lastSaved=0,lastGrind=0,wasHelpPaused=false,island=1,fallTimer=0,fallReason='',rescueTimer=0,fadeUntil=0,thunderCooldown=0;
 let hudDistance=-1,hudUpdate=0,pixelRatio=1,qualityWindow=0,qualityFrames=0,qualitySum=0,lastCpu=0;
 let rideStyle='flow',impactCooldown=0,cleanTime=0,checkpoint=null,goals=rideGoals(),landings=0,styleEarned=0,scrapes=0,checkpointZone=-1,shake=0;
+let sparks,challenge=challengeAt(save.challenges),challengeDone=false,sparkCount=0,bestClean=0,runBest=0,runStartDistance=save.totalDistance,recordBeaten=false;
 const usedKickers=new Set();
 const nearMisses=new Set(),timings={readyMs:0,restartMs:0,switchMs:0},frameSamples=new Float32Array(300);let sampleIndex=0;
 
@@ -31,7 +34,7 @@ async function init(){
     pixelRatio=Math.min(devicePixelRatio,innerWidth<700?1.2:1.35);renderer.setPixelRatio(pixelRatio);renderer.setSize(innerWidth,innerHeight);
     renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.05;renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFShadowMap;renderer.info.autoReset=false;
     scene=new THREE.Scene();camera=new THREE.PerspectiveCamera(60,innerWidth/innerHeight,.1,8500);
-    world=new World(scene);world.build(ROUTES[route].length);world.prime();world.setTime(save.time);rider=new Rider(scene);rider.equip(save);
+    world=new World(scene);sparks=new Sparks(scene);world.build(ROUTES[route].length);world.prime();world.setTime(save.time);rider=new Rider(scene);rider.equip(save);
     const target=new THREE.WebGLRenderTarget(innerWidth,innerHeight,{type:THREE.HalfFloatType,depthTexture:new THREE.DepthTexture(innerWidth,innerHeight,THREE.UnsignedIntType)});
     composer=new EffectComposer(renderer,target);composer.addPass(new RenderPass(scene,camera));ashPass=new AshPass(camera,world);composer.addPass(ashPass);bloom=new UnrealBloomPass(new THREE.Vector2(innerWidth,innerHeight),.24,.45,1.1);composer.addPass(bloom);composer.addPass(new OutputPass());composer.setSize(innerWidth,innerHeight);
     resetState();menuCamera(true);mode='menu';$('play-label').textContent='Preparing the mountain';
@@ -50,6 +53,8 @@ function resetState(continuation=false){
   const old=stats,oldIsland=island;speed=12;steer=0;grounded=true;charge=0;heat=.55;ashZ=-STYLES[rideStyle].ashStart;engulfed=0;burn=0;spin=flip=airSpin=airFlip=airTime=jumpGrace=0;finalJump=false;pitch=.26;bank=0;velocity={x:0,y:0,z:0};currentZone=-1;accumulator=0;lastSaved=0;lastGrind=0;hudDistance=-1;hudUpdate=0;nearMisses.clear();
   impactCooldown=0;cleanTime=0;goals=rideGoals();landings=styleEarned=scrapes=0;checkpointZone=-1;checkpoint=null;shake=0;usedKickers.clear();impactOffset.set(0,0,0);
   queuedJumpUntil=0;island=continuation?oldIsland+1:1;
+  if(!continuation){sparkCount=0;bestClean=0;challenge=challengeAt(save.challenges);challengeDone=false;}
+  sparks?.reset(ROUTES[route].length,save.attempts+island,world.course.hazards);
   stats={distance:continuation?old.distance:0,routeDistance:0,elapsed:continuation?old.elapsed:0,routeTime:0,trickPoints:0,score:continuation?old.score:0,baseScore:continuation?old.score:0,baseDistance:continuation?old.distance:0,multiplier:1,rescues:continuation?old.rescues:0};
   if(!continuation)runSaved=0;world.resetEffects();world.ensure(0);physics?.reset(ROUTES[route].length);physics?.sync(world,0);rider?.reset();rider?.equip(save);
   position.set(0,groundHeight(0,0,ROUTES[route].length),0);previous.copy(position);renderPosition.copy(position);cameraAnchor.copy(position);if(!continuation)input.clear();
@@ -61,8 +66,8 @@ function menuCamera(snap=false){
   if(snap){camera.position.copy(cameraTarget);smoothLook.copy(lookTarget);camera.lookAt(smoothLook);}
 }
 function start(continuation=false){
-  if(!ready)return;const t=performance.now();closeDialogs();if(!continuation)persistRun();resetState(continuation);mode='playing';app.classList.add('riding');app.classList.remove('rescuing');$('menu').classList.add('hidden');$('hud').classList.remove('hidden');$('touch-controls').classList.remove('hidden');$('pause-button').classList.remove('hidden');followCamera();
-  if(save.sound)sound.enable(true);announce(continuation?`Island ${island}. Keep the line.`:'Find your flow. The flags mark optional jumps.',2.6);timings.restartMs=performance.now()-t;
+  if(!ready)return;const t=performance.now();closeDialogs();if(!continuation){persistRun();save.attempts++;runBest=save.records[rideStyle][route];runStartDistance=save.totalDistance;recordBeaten=false;writeSave(save);}resetState(continuation);mode='playing';app.classList.add('riding');app.classList.remove('rescuing');$('menu').classList.add('hidden');$('hud').classList.remove('hidden');$('touch-controls').classList.remove('hidden');$('pause-button').classList.remove('hidden');followCamera();
+  if(save.sound)sound.enable(true);announce(continuation?`Island ${island}. Keep the line.`:'Collect glowing sparks for heat. Release jump to take flight.',2.6);timings.restartMs=performance.now()-t;
 }
 function showMenu(){persistRun();closeDialogs();mode='menu';resetState();app.classList.remove('riding');$('menu').classList.remove('hidden');$('hud').classList.add('hidden');$('touch-controls').classList.add('hidden');$('pause-button').classList.add('hidden');$('voyage-fade').style.opacity='0';menuCamera(true);updateBest();}
 function pause(){if(mode!=='playing')return;mode='paused';input.clear();$('pause-dialog').showModal();}
@@ -74,15 +79,16 @@ function finish(reason){
 }
 function showResult(){
   mode='result';$('result-eyebrow').textContent='THE MOUNTAIN WINS. THIS TIME.';$('result-title').innerHTML='Find another <em>line.</em>';$('result-description').textContent=fallReason;$('result-distance').textContent=formatDistance(stats.distance);$('result-score').textContent=formatDistance(stats.score);$('result-time').textContent=formatTime(stats.elapsed);$('retry-button').firstElementChild.textContent='One more run';$('result-dialog').showModal();
-  $('continue-button').classList.toggle('hidden',rideStyle!=='flow'||!checkpoint);$('run-recap').textContent=`${medalFor(goals)} · ${goals.filter(g=>g.done).length}/3 goals · ${landings} landings · ${scrapes} scrapes`;
+  $('continue-button').classList.toggle('hidden',rideStyle!=='flow'||!checkpoint);$('run-recap').textContent=`${medalFor(goals)} · ${sparkCount} sparks · ${landings} landings · ${scrapes} scrapes`;
+  renderResultProgress();
 }
 function continueRide(){
   if(!checkpoint||rideStyle!=='flow')return;closeDialogs();physics.clearRagdoll();rider.reset();physics.activate(physics.rider);
-  const c=checkpoint;impactOffset.set(0,0,0);for(const k of world.course.kickers)if(k.z>=c.z)usedKickers.delete(k.id);for(const h of world.hazards)if(h.z>=c.z)nearMisses.delete(h.id);world.ensure(c.z);while(world.queue.length)world.prepareBudget();physics.sync(world,c.z);position.set(c.x,world.surfaceHeight(c.x,c.z),c.z-world.origin);previous.copy(position);renderPosition.copy(position);physics.place(position.x,position.y,position.z);speed=20;velocity={x:0,y:0,z:speed};physics.setVelocity(0,0,speed);
-  stats={...c.stats};goals=structuredClone(c.goals);landings=c.landings;styleEarned=c.styleEarned;cleanTime=0;stats.multiplier=1;spin=flip=airSpin=airFlip=airTime=charge=burn=engulfed=0;steer=0;grounded=true;finalJump=false;impactCooldown=2;queuedJumpUntil=0;ashZ=c.z-100;heat=Math.max(.55,heat);accumulator=0;currentZone=c.zone;checkpointZone=c.zone;mode='playing';fallReason='';input.clear();cameraAnchor.copy(position);followCamera();world.lastTrack=null;fadeUntil=worldTime+.35;trick('BACK ON THE LINE');
+  const c=checkpoint;const collectedIds=new Set(c.sparkIds);sparks.items.forEach(item=>{item.collected=collectedIds.has(item.id);});sparkCount=c.sparkCount;impactOffset.set(0,0,0);for(const k of world.course.kickers)if(k.z>=c.z)usedKickers.delete(k.id);for(const h of world.hazards)if(h.z>=c.z)nearMisses.delete(h.id);world.ensure(c.z);while(world.queue.length)world.prepareBudget();physics.sync(world,c.z);position.set(c.x,world.surfaceHeight(c.x,c.z),c.z-world.origin);previous.copy(position);renderPosition.copy(position);physics.place(position.x,position.y,position.z);speed=20;velocity={x:0,y:0,z:speed};physics.setVelocity(0,0,speed);
+  stats={...c.stats};if(challengeDone&&!c.challengeDone){stats.score+=challenge.reward;stats.trickPoints+=challenge.reward;}goals=structuredClone(c.goals);landings=c.landings;styleEarned=c.styleEarned;cleanTime=0;stats.multiplier=1;spin=flip=airSpin=airFlip=airTime=charge=burn=engulfed=0;steer=0;grounded=true;finalJump=false;impactCooldown=2;queuedJumpUntil=0;ashZ=c.z-100;heat=Math.max(.55,heat);accumulator=0;currentZone=c.zone;checkpointZone=c.zone;mode='playing';fallReason='';input.clear();cameraAnchor.copy(position);followCamera();world.lastTrack=null;fadeUntil=worldTime+.35;trick('BACK ON THE LINE');
 }
 function awardGoals(){
-  for(const goal of goals){goal.value=goal.id==='clean'?cleanTime:goal.id==='air'?landings:styleEarned;if(!goal.done&&goal.value>=goal.target){goal.done=true;stats.trickPoints+=350;heat=Math.min(1,heat+.25);trick(`GOAL COMPLETE · ${goal.id==='clean'?'CLEAN LINE':goal.id==='air'?'AIR TIME':'STYLE'} · +350`);}}
+  for(const goal of goals){goal.value=goal.id==='clean'?cleanTime:goal.id==='air'?landings:styleEarned;if(!goal.done&&goal.value>=goal.target){goal.done=true;stats.trickPoints+=350;stats.score+=350;heat=Math.min(1,heat+.25);trick(`GOAL COMPLETE · ${goal.id==='clean'?'CLEAN LINE':goal.id==='air'?'AIR TIME':'STYLE'} · +350`);}}
 }
 function scrape(h=null,label='SAVED THE LANDING'){
   if(impactCooldown>0)return;const response=impactResponse({style:rideStyle,speed,offset:h?position.x-h.x:100,radius:h?.radius||1});
@@ -92,10 +98,35 @@ function scrape(h=null,label='SAVED THE LANDING'){
   physics.setVelocity(0,velocity.y,speed);trick(`${label} · COMBO RESET`);
 }
 function rescue(){
-  mode='rescue';app.classList.add('rescuing');rescueTimer=0;stats.routeDistance=ROUTES[route].length;stats.distance=stats.baseDistance+stats.routeDistance;stats.score+=1500;stats.rescues++;persistRun();position.y=3.62;physics.pos.Set(position.x,position.y+physics.radius,position.z);physics.bi.SetPosition(physics.body.GetID(),physics.pos,physics.J.EActivation_Activate);physics.setVelocity(0,0,0);speed=4;sound.impact(.7);announce(`${medalFor(goals)} RESCUE · ${goals.filter(g=>g.done).length}/3 goals · ${landings} landings`,3.0);$('touch-controls').classList.add('hidden');
+  mode='rescue';app.classList.add('rescuing');rescueTimer=0;stats.routeDistance=ROUTES[route].length;stats.distance=stats.baseDistance+stats.routeDistance;stats.score+=1500;stats.rescues++;updateChallenge();persistRun();position.y=3.62;physics.pos.Set(position.x,position.y+physics.radius,position.z);physics.bi.SetPosition(physics.body.GetID(),physics.pos,physics.J.EActivation_Activate);physics.setVelocity(0,0,0);speed=4;sound.impact(.7);announce(`${medalFor(goals)} RESCUE · ${goals.filter(g=>g.done).length}/3 goals · ${landings} landings`,3.0);$('touch-controls').classList.add('hidden');
 }
 function announce(text,seconds=2.8){$('ride-message').textContent=text;messageUntil=worldTime+seconds;$('ride-message').style.opacity='1';}
-function trick(text,points=0,multiplier=0){$('trick-message').textContent=text+(points?`\n+${formatDistance(points)}  ·  ×${Math.min(5,stats.multiplier+multiplier).toFixed(2)}`:'');trickUntil=worldTime+2;stats.trickPoints+=points;styleEarned+=points;stats.multiplier=Math.min(5,stats.multiplier+multiplier);}
+function trick(text,points=0,multiplier=0){$('trick-message').textContent=text+(points?`\n+${formatDistance(points)}  ·  ×${Math.min(5,stats.multiplier+multiplier).toFixed(2)}`:'');trickUntil=worldTime+2;stats.trickPoints+=points;stats.score+=points;styleEarned+=points;stats.multiplier=Math.min(5,stats.multiplier+multiplier);}
+
+function challengeMetrics(){return {landings,sparks:sparkCount,clean:bestClean,style:styleEarned,nearMisses:nearMisses.size,rescues:stats.rescues};}
+function challengeProgress(){return challengeDone?challenge.target:challengeValue(challenge,challengeMetrics());}
+function updateChallenge(){
+  bestClean=Math.max(bestClean,cleanTime);if(challengeDone)return;
+  const value=challengeValue(challenge,challengeMetrics());save.challengeBest=Math.max(save.challengeBest,value);
+  if(value<challenge.target)return;
+  challengeDone=true;save.challenges++;save.challengeBest=0;stats.score+=challenge.reward;stats.trickPoints+=challenge.reward;heat=Math.min(1,heat+.3);writeSave(save);
+  announce(`${challenge.title.toUpperCase()} COMPLETE · +${challenge.reward} · Next challenge on your next run`,4);
+}
+function renderChallengeMenu(){
+  const next=challengeAt(save.challenges),best=Math.min(next.target,save.challengeBest);
+  $('rider-title').textContent=riderTitle(save.challenges);$('mission-number').textContent=`CHALLENGE ${String(next.number).padStart(2,'0')} · +${next.reward} PTS`;
+  $('mission-label').textContent=next.label;$('mission-best').textContent=best?`BEST ${best}/${next.target}`:'YOUR NEXT TARGET';
+}
+function renderResultProgress(){
+  const value=challengeProgress(),next=challengeAt(save.challenges);
+  $('result-record').textContent=runBest===0?'FIRST RECORD SET':stats.score>runBest?`NEW BEST · +${formatDistance(stats.score-runBest)} PTS`:`${formatDistance(Math.max(1,runBest-Math.floor(stats.score)+1))} POINTS TO BEAT YOUR BEST`;
+  $('result-challenge-title').textContent=challengeDone?`${challenge.title} complete · +${challenge.reward}`:challenge.label;
+  $('result-challenge-progress').textContent=challengeDone?`Next run: ${next.label}`:`${value}/${challenge.target} this ride · Best ${Math.min(challenge.target,save.challengeBest)}/${challenge.target}`;
+  $('result-tip').textContent=challengeDone?next.tip:challenge.tip;
+  const unlocked=[...BOARDS,...SUITS,...TIMES].filter(g=>g.unlock>runStartDistance&&g.unlock<=save.totalDistance);
+  const gear=[...BOARDS,...SUITS,...TIMES].filter(g=>g.unlock>save.totalDistance).sort((a,b)=>a.unlock-b.unlock)[0];
+  $('result-unlock').textContent=unlocked.length?`NEW GEAR · ${unlocked.map(g=>g.name).join(' · ')}`:gear?`${formatDistance(gear.unlock-save.totalDistance)} m to ${gear.name}`:'All gear unlocked';
+}
 
 function fixedStep(dt){
   const length=ROUTES[route].length,end=length*WORLD_SCALE;previous.copy(position);stats.elapsed+=dt;stats.routeTime+=dt;jumpGrace=Math.max(0,jumpGrace-dt);impactCooldown=Math.max(0,impactCooldown-dt);cleanTime+=dt;
@@ -124,7 +155,8 @@ function fixedStep(dt){
   for(const k of world.course.kickers)if(!usedKickers.has(k.id)&&grounded&&z>k.z-1.3&&z<k.z+1&&Math.abs(position.x-k.x)<k.width){usedKickers.add(k.id);vy=Math.max(vy,6.2+charge*3);charge=0;jumpGrace=.2;grounded=false;airTime=airSpin=airFlip=0;trick('BASALT KICKER · GRAB + STEER TO SPIN');}
   if(z>=end-2.6&&!finalJump){finalJump=true;vy=Math.max(vy,speed*.27);grounded=false;announce('Make the deck.',2);}
   physics.orient(-steer*.24,pitch);physics.setVelocity(vx,vy,speed);physics.step(dt);velocity=physics.read(position);
-  const nextZ=position.z+world.origin;stats.routeDistance=clamp(nextZ/WORLD_SCALE,0,length);stats.distance=stats.baseDistance+stats.routeDistance;stats.score=stats.baseScore+stats.routeDistance*stats.multiplier+stats.trickPoints;
+  const nextZ=position.z+world.origin,nextDistance=clamp(nextZ/WORLD_SCALE,0,length);stats.score+=distancePoints(stats.routeDistance,nextDistance,stats.multiplier);stats.routeDistance=nextDistance;stats.distance=stats.baseDistance+stats.routeDistance;
+  const collected=sparks.collect(position.x,position.y,nextZ);if(collected){sparkCount+=collected;heat=Math.min(1,heat+collected*.12);trick(`SPARK ${sparkCount} · HEAT +${collected*12}%`,collected*100,collected*.06);sound.impact(.12);}
   ashZ+=(STYLES[rideStyle].ashSpeed+Math.min(1.7,stats.routeTime*.025))*dt;const gap=nextZ-ashZ;if(gap<0)engulfed+=dt;else engulfed=Math.max(0,engulfed-dt*2);
   if(engulfed>2){finish('The ash swallowed your line. Keep speed through soft turns and earn heat along the glowing cracks.');return;}
   if(Math.abs(position.x-routeCenter(nextZ,length))>50){if(rideStyle==='flow'){position.x=routeCenter(nextZ,length)+Math.sign(position.x-routeCenter(nextZ,length))*43;position.y=world.surfaceHeight(position.x,nextZ);physics.place(position.x,position.y,position.z);previous.copy(position);scrape(null,'RIDGE RECOVERY');}else if(Math.abs(position.x-routeCenter(nextZ,length))>55){finish('The ridge gave way. Look downhill and stay inside the volcanic valley.');return;}}
@@ -132,16 +164,19 @@ function fixedStep(dt){
   if(burn>3){finish('Lava burned through the board. Jump the transverse fissures, or land on the floating basalt.');return;}
   const nearLava=[0,1].some(l=>Math.abs(position.x-lavaLine(nextZ,l,length))<lavaWidth(nextZ,length,l)+2.5);if(nearLava&&grounded)heat=Math.min(1,heat+dt*.21);
   for(const h of world.hazards){if(Math.abs(h.z-nextZ)>8)continue;if(hitsHazard(position.x,position.y,nextZ,h,length)&&impactCooldown<=0){scrape(h,'SCRAPED THE EDGE');if(mode!=='playing')return;}if(Math.hypot(h.x-position.x,h.z-nextZ)<h.radius+1.8&&!nearMisses.has(h.id)&&impactCooldown<=0){nearMisses.add(h.id);trick('CLOSE CALL',150,.1);heat=Math.min(1,heat+.08);}}
-  for(const rail of world.rails)if(grounded&&Math.abs(position.x-(routeCenter(nextZ,length)+rail.x))<.9&&nextZ>rail.start&&nextZ<rail.end){heat=Math.min(1,heat+dt*.32);stats.trickPoints+=dt*95;styleEarned+=dt*95;stats.multiplier=Math.min(5,stats.multiplier+dt*.12);if(worldTime-lastGrind>1){trick('STEEL GRIND');lastGrind=worldTime;}}
+  for(const rail of world.rails)if(grounded&&Math.abs(position.x-(routeCenter(nextZ,length)+rail.x))<.9&&nextZ>rail.start&&nextZ<rail.end){heat=Math.min(1,heat+dt*.32);stats.trickPoints+=dt*95;stats.score+=dt*95;styleEarned+=dt*95;stats.multiplier=Math.min(5,stats.multiplier+dt*.12);if(worldTime-lastGrind>1){trick('STEEL GRIND');lastGrind=worldTime;}}
   for(const bomb of world.bombs)if(bomb.hit&&Math.hypot(bomb.x-position.x,bomb.z-nextZ)<3.1&&position.y-groundHeight(position.x,nextZ,length)<3){scrape(null,'BLAST WAVE');}
   if(finalJump){if(position.y<=3.85&&nextZ>end+29&&nextZ<end+71&&Math.abs(position.x)<11.1){rescue();return;}if(position.y<-3||nextZ>end+76){finish('You missed the ship. Carry speed over the lip and line up with the deck before take-off.');return;}}
-  awardGoals();const nextZone=zoneAt(stats.routeDistance,length);if(nextZone!==currentZone){currentZone=nextZone;$('zone-label').textContent=ZONES[nextZone];if(nextZone>0)announce(['','Read the impact rings.','Jump the fire. Trust the basalt.','Run with the goats.','Put the board on the wall.','Roofs. Steel. One clean line.','Keep speed. Find the ship.'][nextZone],2.5);}
-  if(nextZone!==checkpointZone&&grounded&&!isLava(position.x,nextZ,length)&&!finalJump&&impactCooldown<=0){checkpointZone=nextZone;checkpoint={x:position.x,z:nextZ,zone:nextZone,stats:{...stats},goals:structuredClone(goals),landings,styleEarned};}
+  awardGoals();updateChallenge();if(!recordBeaten&&runBest>0&&stats.score>runBest){recordBeaten=true;announce('PERSONAL BEST. Every point from here sets the bar.',3);}
+  const nextZone=zoneAt(stats.routeDistance,length);if(nextZone!==currentZone){currentZone=nextZone;$('zone-label').textContent=ZONES[nextZone];if(nextZone>0)announce(['','Read the impact rings.','Jump the fire. Trust the basalt.','Run with the goats.','Put the board on the wall.','Roofs. Steel. One clean line.','Keep speed. Find the ship.'][nextZone],2.5);}
+  if(nextZone!==checkpointZone&&grounded&&!isLava(position.x,nextZ,length)&&!finalJump&&impactCooldown<=0){checkpointZone=nextZone;checkpoint={x:position.x,z:nextZ,zone:nextZone,stats:{...stats},goals:structuredClone(goals),landings,styleEarned,challengeDone,sparkCount,sparkIds:sparks.items.filter(item=>item.collected).map(item=>item.id)};}
   if(stats.routeTime-lastSaved>5){persistRun();lastSaved=stats.routeTime;}
   if(position.z>1000*WORLD_SCALE&&!finalJump){const amount=1000*WORLD_SCALE;physics.shiftOrigin(amount);world.shiftOrigin(amount);position.z-=amount;previous.z-=amount;renderPosition.z-=amount;camera.position.z-=amount;smoothLook.z-=amount;cameraAnchor.z-=amount;}
 }
 function updateHUD(){
   const distance=Math.floor(stats.distance);if(distance!==hudDistance){$('distance').textContent=formatDistance(distance);hudDistance=distance;}
+  $('live-score').textContent=formatDistance(stats.score);$('record-chase').textContent=runBest>0?(stats.score>runBest?'NEW PERSONAL BEST':`${formatDistance(Math.max(1,runBest-Math.floor(stats.score)+1))} TO YOUR BEST`):'SET YOUR FIRST RECORD';
+  const cv=challengeProgress();$('challenge-hud-label').textContent=challengeDone?'CHALLENGE COMPLETE · +'+challenge.reward:challenge.label;$('challenge-hud-count').textContent=`${cv}/${challenge.target}`;$('challenge-fill').style.width=`${cv/challenge.target*100}%`;
   $('progress-fill').style.width=`${stats.routeDistance/ROUTES[route].length*100}%`;$('boost-fill').style.width=`${heat*100}%`;
   const gap=(position.z+world.origin-ashZ)/WORLD_SCALE,danger=gap<100||burn>0;$('danger').classList.toggle('hidden',!danger);$('boost-meter').classList.toggle('heat-visible',input.boost||heat<.15||danger);
   $('danger-text').textContent=burn>0?`BOARD BURNING · ${Math.max(0,3-burn).toFixed(1)}s`:engulfed>0?'IN THE ASH · BOOST OUT':`ASH ${Math.max(0,Math.round(gap))} m · KEEP YOUR SPEED`;
@@ -175,6 +210,7 @@ function frame(now){
     for(const h of world.hazards)if(Math.abs(h.z-(cameraTarget.z+world.origin))<h.radius+1&&Math.hypot(h.x-cameraTarget.x,h.z-cameraTarget.z-world.origin)<h.radius+.8)cameraTarget.y=Math.max(cameraTarget.y,groundHeight(h.x,h.z,world.length)+h.height+.5);
   }
   if(!paused){camera.position.lerp(cameraTarget,1-Math.exp(-dt*(menu?1.5:5.5)));smoothLook.lerp(lookTarget,1-Math.exp(-dt*6));camera.lookAt(smoothLook);if(playing){camera.rotateZ(-steer*.025);shake=Math.max(0,shake-dt);camera.position.y+=Math.sin(worldTime*65)*shake*.16;}camera.fov=damp(camera.fov,menu?58:59+speed*.25+(input.boost&&heat>.02?3:0),3,dt);camera.updateProjectionMatrix();}
+  sparks.update(worldTime,world.origin,position.z+world.origin);
   if(!paused)world.update(worldTime,dt,renderPosition,ashZ,camera,playing,speed);
   if(ready&&!paused){if(world.prepareBudget())physics.sync(world,position.z+world.origin);if(world.framesSinceStream%12===1)physics.sync(world,position.z+world.origin);}
   if(worldTime>messageUntil)$('ride-message').style.opacity='0';if(worldTime>trickUntil)$('trick-message').textContent='';if(mode!=='rescue')$('voyage-fade').style.opacity=String(fadeUntil>worldTime?(fadeUntil-worldTime)/.7:0);
@@ -182,10 +218,10 @@ function frame(now){
   sound.update(playing?speed:0,(position.z+world.origin-ashZ)/WORLD_SCALE,worldTime,playing,finalJump);renderer.info.reset();composer.render();lastCpu=performance.now()-frameStart;
   frameSamples[sampleIndex++%300]=dt*1000;qualityFrames++;qualitySum+=dt;qualityWindow+=dt;
   if(qualityWindow>4&&qualityFrames>60&&ready){const avg=qualitySum/qualityFrames;if(avg>.023&&pixelRatio>.8){pixelRatio=Math.max(.8,pixelRatio*.86);resize(false);world.sunLight.shadow.mapSize.set(1024,1024);world.sunLight.shadow.map?.dispose();world.sunLight.shadow.map=null;}qualityWindow=qualitySum=qualityFrames=0;}
-  window.__ASHFALL__={ready,mode,route,rideStyle,goals:goals.map(g=>({...g})),landings,scrapes,checkpoint:checkpoint?{z:checkpoint.z,zone:checkpoint.zone}:null,zone:currentZone,distance:stats.distance,routeDistance:stats.routeDistance,score:stats.score,elapsed:stats.elapsed,routeTime:stats.routeTime,multiplier:stats.multiplier,position:{x:position.x,y:position.y,z:position.z+world.origin},speed,grounded,tucking:!!input.crouch,musicReady:!!sound.music,spin,flip,airTime,verticalSpeed:velocity.y,contactError:position.y-ground,reason:fallReason,heat,ashGap:(position.z+world.origin-ashZ)/WORLD_SCALE,burn,finalJump,island,rescues:stats.rescues,physics:'Jolt',fixedHz:60,geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,activeBodies:physics?.bodyCount||0,streamedChunks:world.chunks.length,queuedChunks:world.queue.length,maxTerrainBuildMs:world.maxBuildMs,maxPhysicsBuildMs:physics?.maxBuildMs||0,cpuMs:lastCpu,pixelRatio,ashHalfResolution:true,timings:{...timings}};
+  window.__ASHFALL__={ready,mode,route,rideStyle,sparks:sparkCount,sparkTargets:sparks.items.filter(s=>!s.collected).map(({x,y,z})=>({x,y,z})),challenge:{...challenge,value:challengeProgress(),done:challengeDone},completedChallenges:save.challenges,goals:goals.map(g=>({...g})),landings,scrapes,checkpoint:checkpoint?{z:checkpoint.z,zone:checkpoint.zone}:null,zone:currentZone,distance:stats.distance,routeDistance:stats.routeDistance,score:stats.score,elapsed:stats.elapsed,routeTime:stats.routeTime,multiplier:stats.multiplier,position:{x:position.x,y:position.y,z:position.z+world.origin},speed,grounded,tucking:!!input.crouch,musicReady:!!sound.music,spin,flip,airTime,verticalSpeed:velocity.y,contactError:position.y-ground,reason:fallReason,heat,ashGap:(position.z+world.origin-ashZ)/WORLD_SCALE,burn,finalJump,island,rescues:stats.rescues,physics:'Jolt',fixedHz:60,geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,activeBodies:physics?.bodyCount||0,streamedChunks:world.chunks.length,queuedChunks:world.queue.length,maxTerrainBuildMs:world.maxBuildMs,maxPhysicsBuildMs:physics?.maxBuildMs||0,cpuMs:lastCpu,pixelRatio,ashHalfResolution:true,timings:{...timings}};
 }
 function resize(resetRatio=true){if(!renderer)return;if(resetRatio)pixelRatio=Math.min(devicePixelRatio,innerWidth<700?1.2:1.35);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setPixelRatio(pixelRatio);renderer.setSize(innerWidth,innerHeight);world.dust.material.uniforms.uHeight.value=innerHeight*pixelRatio;composer.setPixelRatio(pixelRatio);composer.setSize(innerWidth,innerHeight);}
-function updateBest(){$('best-score').textContent=save.records[rideStyle][route]?formatDistance(save.records[rideStyle][route]):'—';const next=[...BOARDS,...SUITS,...TIMES].filter(g=>g.unlock>save.totalDistance).sort((a,b)=>a.unlock-b.unlock)[0];$('next-unlock').textContent=(save.medals[route]?`${['','BRONZE','SILVER','GOLD'][save.medals[route]]} LINE EARNED · `:'')+(next?`${formatDistance(next.unlock-save.totalDistance)} m to unlock ${next.name}`:'All gear earned. Make the mountain yours.');}
+function updateBest(){renderChallengeMenu();$('best-score').textContent=save.records[rideStyle][route]?formatDistance(save.records[rideStyle][route]):'—';const next=[...BOARDS,...SUITS,...TIMES].filter(g=>g.unlock>save.totalDistance).sort((a,b)=>a.unlock-b.unlock)[0];$('next-unlock').textContent=(save.medals[route]?`${['','BRONZE','SILVER','GOLD'][save.medals[route]]} LINE EARNED · `:'')+(next?`${formatDistance(next.unlock-save.totalDistance)} m to unlock ${next.name}`:'All gear earned. Make the mountain yours.');}
 function updateSoundButton(){$('sound-toggle').classList.toggle('sound-on',save.sound);$('sound-toggle').setAttribute('aria-label',save.sound?'Turn sound off':'Turn sound on');}
 
 function renderGear(){

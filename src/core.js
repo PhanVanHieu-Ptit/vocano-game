@@ -61,13 +61,14 @@ export function formatTime(seconds) { return `${Math.floor(seconds / 60)}:${Stri
 export const BOARDS = [{ name: 'The Original', color: '#be8d5d', unlock: 0 },{ name: 'Cinder', color: '#30343c', unlock: 1500 },{ name: 'Drifter', color: '#668e91', unlock: 5000 },{ name: 'Hotline', color: '#e96e42', unlock: 10000 },{ name: 'Afterglow', color: '#e7d9b6', unlock: 20000 }];
 export const SUITS = [{ name: 'Rescue orange', color: '#ed7135', unlock: 0 },{ name: 'Glacier', color: '#b9d5d6', unlock: 2500 },{ name: 'Ash black', color: '#434a50', unlock: 8000 },{ name: 'Sulphur', color: '#d6b74b', unlock: 15000 }];
 export const TIMES = [{ name: 'Golden hour', unlock: 0 },{ name: 'Blue hour', unlock: 6000 },{ name: 'Nightfall', unlock: 12000 }];
-export const defaultSave = () => ({ totalDistance: 0, best: { full: 0, rush: 0 }, records:{flow:{full:0,rush:0},eruption:{full:0,rush:0}},medals:{full:0,rush:0},board: 0, suit: 0, time: 0, sound: false });
+export const defaultSave = () => ({ totalDistance: 0, best: { full: 0, rush: 0 }, records:{flow:{full:0,rush:0},eruption:{full:0,rush:0}},medals:{full:0,rush:0},challenges:0,challengeBest:0,attempts:0,board: 0, suit: 0, time: 0, sound: false });
 export function sanitizeSave(data) {
   const save = defaultSave(); if (!data || typeof data !== 'object') return save;
   if (Number.isFinite(data.totalDistance)) save.totalDistance = Math.max(0, data.totalDistance);
   for (const r of ['full','rush']) if (Number.isFinite(data.best?.[r])) save.best[r] = Math.max(0, data.best[r]);
   for(const style of ['flow','eruption'])for(const r of ['full','rush']){const n=data.records?.[style]?.[r]??(style==='flow'?save.best[r]:0);if(Number.isFinite(n))save.records[style][r]=Math.max(0,n);}
   for(const r of ['full','rush'])if(Number.isInteger(data.medals?.[r]))save.medals[r]=clamp(data.medals[r],0,3);
+  for(const key of ['challenges','challengeBest','attempts'])if(Number.isSafeInteger(data[key]))save[key]=clamp(data[key],0,1000000);
   for (const [key, choices] of [['board',BOARDS],['suit',SUITS],['time',TIMES]]) if (Number.isInteger(data[key]) && choices[data[key]]?.unlock <= save.totalDistance) save[key] = data[key];
   save.sound = data.sound === true; return save;
 }

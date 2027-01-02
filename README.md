@@ -29,6 +29,9 @@ Deploy the generated `dist/` folder to a static host. Relative asset paths suppo
 - **Flow** is the default: softer carving, automatic landing alignment, recoverable scrapes and area checkpoints. **Eruption** has faster ash, less landing assistance and fatal fast head-on impacts. Edges and bomb shockwaves cost speed and the combo, instead of ending a ride. Spins and flips require Grab, so tucking in the air never starts an accidental flip.
 - An independently advancing ash volume, ray-marched at half resolution and composited using scene depth, with internal lightning. The light turns brown as the front approaches. Being engulfed gives you two seconds to escape.
 - Heat boost refills near lava and on rails. Three seconds of accumulated lava exposure burns through the board. Getting off lava cools it; boost cools it faster. Jumping and floating slabs preserve speed and heat.
+- Mint spark trails offer optional collection lines: each diamond gives 100 points and 12% heat, and trails alternate sides between attempts and islands. Placement avoids lava and obstacle footprints. Checkpoints restore the collected set and count alongside score.
+- Eight persistent challenges introduce jumps, spark collection, clean riding, style, near misses and rescue. Each completed challenge awards 500 points (up to 1,250 on later laps) once, advances your rider title, and offers the next target on a fresh run. Your best attempt at the active challenge persists locally.
+- Live scoring integrates each metre at its current multiplier: scrapes reset the combo without removing earned points. The HUD tracks your score against the route/style record; the result screen shows the score gap, challenge progress, a concrete retry tip and unlocked or upcoming gear.
 - Each island offers three goals: 12 seconds without scraping, two landed jumps, and 800 style points. Goals award points and heat; three completed goals earn Gold. Near misses, grabs and rail grinds build the distance multiplier. Your best medal and separate Flow/Eruption scores persist locally. A checkpoint restores the saved score and goals, and replaying distance does not duplicate lifetime unlock progress.
 - Jolt-driven falls with separate board and connected rider parts. The floating slabs are dynamic bodies supported by restoring forces, so landing off-centre tips them.
 - A final ship landing, a slide over the deck toward the catch cable, a camera turn, and a steam transition into the next island with distance and score carried forward. The rescue no longer opens an end-of-run dialog.
@@ -92,4 +95,6 @@ Tests cover terrain continuity, stage boundaries, lava and slab classification, 
 - `src/audio.js` — environmental Web Audio sound and adaptive score mix.
 - `public/audio/` — the original locally bundled soundtrack and credits.
 - `src/core.js` — route math, lava fields, unlocks, formatting, and save validation.
+- `src/challenges.js` — challenge ladder, rider titles, and additive distance scoring.
+- `src/sparks.js` — safe collection trails, pickup detection, and animated diamonds.
 - `src/style.css` — responsive game interface.
